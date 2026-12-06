@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import SwitcherCore
+@testable import SwitcherCore
 @testable import CodexAccountSwitcher
 
 @MainActor
@@ -126,6 +126,72 @@ struct DesktopSetupTests {
         #expect(attempts == 2)
     }
 
+    @Test func olderReadinessCannotOverrideAConnectingSetup() async {
+        let system = SetupSystemFixture()
+        var checks: [CheckedContinuation<Bool, Never>] = []
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in
+            await withCheckedContinuation { checks.append($0) }
+        }
+        let refresh = Task { await setup.refresh(profile: profile) }
+        while checks.isEmpty { await Task.yield() }
+        let connect = Task { await setup.connect(profile: profile) }
+        while checks.count < 2 { await Task.yield() }
+        checks[0].resume(returning: true)
+        await refresh.value
+        #expect(setup.state == .connecting)
+        checks[1].resume(returning: true)
+        await connect.value
+        #expect(setup.state == .ready)
+    }
+
+    @Test func exitedProcessCannotBecomeReady() async {
+        let system = SetupSystemFixture()
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in
+            system.pid = nil
+            return true
+        }
+        await setup.connect(profile: profile)
+        #expect(!setup.state.isReady)
+    }
+
+    @Test func readinessAcceptsTheRuntimeGeneratedContractFixture() throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "scripts/fixtures/bridge-v2-status.json")
+        let row = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: fixture))
+        let account = AccountProfile(id: UUID(), displayName: "Fixture", email: nil,
+            accountID: "workspace-A", createdAt: Date(), userID: "user-A")
+        #expect(DesktopRuntimeReadiness.matches(.array([row]), desktopPID: 20, profile: account,
+            activeHome: URL(fileURLWithPath: "/private/tmp/switcher-readiness-home")))
+    }
+
+    @Test func olderHealthCheckCannotRestoreInvalidatedAccountConfirmation() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "setup-health-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "home")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data(#"{"tokens":{"account_id":"workspace-A"}}"#.utf8).write(to: home.appending(path: "auth.json"))
+        let store = AccountStore(baseURL: root.appending(path: "store"), activeHomeURL: home)
+        try await store.seedActiveProfile(profile)
+        var check: CheckedContinuation<Bool, Never>?
+        var suspend = false
+        let setup = DesktopSetupCoordinator(system: SetupSystemFixture()) { _, _ in
+            if suspend { return await withCheckedContinuation { check = $0 } }
+            return true
+        }
+        await setup.connect(profile: profile)
+        let model = AppModel(store: store, codex: SetupClientFixture(), switchService: SetupSwitchFixture(), desktopSetup: setup)
+        await model.start()
+        #expect(model.activeAccountID == profile.id)
+        model.setRuntimeIdentityConfirmed(true)
+        suspend = true
+        let refresh = Task { await model.refreshConnection() }
+        while check == nil { await Task.yield() }
+        model.setRuntimeIdentityConfirmed(false)
+        check?.resume(returning: true)
+        await refresh.value
+        #expect(!model.runtimeIdentityConfirmed)
+    }
+
     @Test func discoveryAcceptsRenamedApplicationsAndSkipsWrongOrIncompleteBundles() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "setup-discovery-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -150,6 +216,19 @@ struct DesktopSetupTests {
         #expect(try DesktopInstallation.find(in: [wrong, incomplete, renamed]).application == renamed.resolvingSymlinksInPath())
         #expect(throws: (any Error).self) { try DesktopInstallation.find(in: [wrong, incomplete]) }
     }
+}
+
+private struct SetupClientFixture: AccountClient {
+    func readIdentity(profileHome: URL) async throws -> AccountIdentity { throw CancellationError() }
+    func readWeeklyUsage(profileHome: URL) async throws -> WeeklyUsage { throw CancellationError() }
+    func login(profileHome: URL) async throws -> AccountIdentity { throw CancellationError() }
+    func consumeResetCredit(profileHome: URL, creditID: String, idempotencyKey: String) async throws -> ResetCreditOutcome {
+        throw CancellationError()
+    }
+}
+
+private struct SetupSwitchFixture: SwitchServicing {
+    func switchAccount(to targetID: UUID) async throws { throw CancellationError() }
 }
 
 @MainActor

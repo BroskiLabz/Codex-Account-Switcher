@@ -37,17 +37,21 @@ final class AppModel: AccountController, @MainActor ObservableObject {
     @Published private(set) var launchAtLoginState: LaunchAtLoginState = .disabled
     let desktopSetup: DesktopSetupCoordinator
     private var connectionMonitor: Task<Void, Never>?
+    private var accountGeneration = 0
 
-    override init(store: AccountStore, codex: any AccountClient, switchService: any SwitchServicing,
-                  subscriptionClient: (any SubscriptionClient)? = nil) {
-        desktopSetup = DesktopSetupCoordinator(system: LiveDesktopSetupSystem()) { pid, profile in
+    init(store: AccountStore, codex: any AccountClient, switchService: any SwitchServicing,
+         subscriptionClient: (any SubscriptionClient)? = nil, desktopSetup: DesktopSetupCoordinator? = nil) {
+        self.desktopSetup = desktopSetup ?? DesktopSetupCoordinator(system: LiveDesktopSetupSystem()) { pid, profile in
             let status = try await LiveRuntimeConnection().command("status")
             return DesktopRuntimeReadiness.matches(status, desktopPID: pid, profile: profile,
                 activeHome: await store.activeCodexHome())
         }
         super.init(store: store, codex: codex, switchService: switchService, subscriptionClient: subscriptionClient)
-        onWillChange = { [weak self] in self?.objectWillChange.send() }
-        desktopSetup.onChange = { [weak self] in
+        onWillChange = { [weak self] in
+            self?.accountGeneration += 1
+            self?.objectWillChange.send()
+        }
+        self.desktopSetup.onChange = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
             if !self.desktopSetup.state.isReady { self.setRuntimeIdentityConfirmed(false) }
@@ -112,9 +116,11 @@ final class AppModel: AccountController, @MainActor ObservableObject {
         }
     }
 
-    private func refreshConnection() async {
+    func refreshConnection() async {
         guard !isMutating, !isAddingAccount else { return }
+        let checkedGeneration = accountGeneration
         await desktopSetup.refresh(profile: currentProfile)
+        guard accountGeneration == checkedGeneration, !isMutating, !isAddingAccount else { return }
         setRuntimeIdentityConfirmed(connectionState.isReady)
     }
 

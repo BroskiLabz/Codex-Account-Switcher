@@ -88,6 +88,7 @@ final class DesktopSetupCoordinator {
     private let readiness: (Int32, AccountProfile) async throws -> Bool
     private let timeout: Duration
     private var installation: DesktopInstallation?
+    private var generation = 0
 
     init(system: any DesktopSetupSystem, timeout: Duration = .seconds(20),
          readiness: @escaping (Int32, AccountProfile) async throws -> Bool) {
@@ -98,6 +99,7 @@ final class DesktopSetupCoordinator {
 
     func connect(profile: AccountProfile?, selectedApplication: URL? = nil) async {
         guard !state.isConnecting else { return }
+        generation += 1
         do {
             guard let profile else {
                 throw DesktopSetupError.message("Register your current account before connecting Codex.")
@@ -116,10 +118,11 @@ final class DesktopSetupCoordinator {
             let deadline = clock.now.advanced(by: timeout)
             repeat {
                 try Task.checkCancellation()
-                if (try? await readiness(pid, profile)) == true { state = .ready; return }
+                let ready = (try? await readiness(pid, profile)) == true
                 guard system.runningPID(target) == pid else {
                     throw DesktopSetupError.message("Codex stopped before the connection was ready. Open Codex normally to recover.")
                 }
+                if ready { state = .ready; return }
                 try await Task.sleep(for: .milliseconds(200))
             } while clock.now < deadline
             throw DesktopSetupError.message("Codex opened, but automatic switching could not connect. You can retry setup or open Codex normally.")
@@ -133,19 +136,25 @@ final class DesktopSetupCoordinator {
     func refresh(profile: AccountProfile?) async {
         guard !state.isConnecting else { return }
         guard let profile else { state = .restartRequired; return }
+        let checkedGeneration = generation
         do {
             let target = try installation ?? system.discover(selectedApplication: nil)
             guard let pid = system.runningPID(target) else { state = .restartRequired; return }
             installation = target
-            if try await readiness(pid, profile) { state = .ready }
+            let ready = try await readiness(pid, profile)
+            guard generation == checkedGeneration else { return }
+            guard system.runningPID(target) == pid else { state = .restartRequired; return }
+            if ready { state = .ready }
             else if state.isReady { state = .restartRequired }
         } catch {
+            guard generation == checkedGeneration else { return }
             if state.isReady { state = .failed("The Codex connection was lost. Automatic switching is paused.") }
         }
     }
 
     func openNormally() async {
         guard !state.isConnecting else { return }
+        generation += 1
         state = .connecting
         do {
             let target = try installation ?? system.discover(selectedApplication: nil)
