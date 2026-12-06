@@ -37,7 +37,7 @@ struct CredentialSyncTests {
         #expect(await client.stoppedDuringRead == false)
     }
 
-    @Test @MainActor func liveCredentialSyncStopsOnlyTheChangedProfileBeforeWriting() async throws {
+    @Test @MainActor func liveCredentialSyncStopsChangedProfileAndCanonicalReaderBeforeWriting() async throws {
         let fixture = try CredentialFixture()
         defer { fixture.clean() }
         let profile = fixture.profile("personal")
@@ -51,12 +51,12 @@ struct CredentialSyncTests {
         try fixture.writeLive("personal", token: "rotated")
         model.refreshWeeklyUsage()
         await model.waitForWeeklyUsageRefresh()
-        #expect(await client.scopedHomes == [home])
-        #expect(await client.scopedCredentials == [original])
+        #expect(await client.scopedHomes == [home, fixture.active])
+        #expect(await client.scopedCredentials == [original, try Data(contentsOf: fixture.auth)])
         #expect(try Data(contentsOf: home.appendingPathComponent("auth.json")) == Data(contentsOf: fixture.auth))
         model.refreshWeeklyUsage()
         await model.waitForWeeklyUsageRefresh()
-        #expect(await client.scopedHomes.count == 1)
+        #expect(await client.scopedHomes.count == 2)
         #expect(await client.stopCalls == 0)
     }
 

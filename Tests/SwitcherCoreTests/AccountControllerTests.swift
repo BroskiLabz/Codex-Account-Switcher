@@ -15,7 +15,7 @@ struct AccountControllerTests {
             let profile = AccountProfile(id: id, displayName: "Account \(index)", email: nil,
                                          accountID: "account-\(index)", createdAt: Date())
             let home = try await fixture.store.createProfileDirectory(id: id)
-            try Data("fixture".utf8).write(to: home.appendingPathComponent("auth.json"))
+            try TestAuthFixture.authJSON(accountID: "account-\(index)").write(to: home.appendingPathComponent("auth.json"))
             try await fixture.store.addProfile(profile)
         }
 
@@ -358,7 +358,8 @@ struct AccountControllerTests {
             let profile = AccountProfile(id: UUID(), displayName: "Saved \(index)", email: "saved\(index)@example.test",
                 accountID: "saved-\(index)", createdAt: Date())
             let home = try await fixture.store.createProfileDirectory(id: profile.id)
-            try Data("saved-fixture".utf8).write(to: home.appending(path: "auth.json"))
+            try TestAuthFixture.authJSON(accountID: "saved-\(index)", email: profile.email)
+                .write(to: home.appending(path: "auth.json"))
             try await fixture.store.addProfile(profile)
         }
         await fixture.model.start()

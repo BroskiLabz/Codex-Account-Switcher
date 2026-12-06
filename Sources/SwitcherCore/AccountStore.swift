@@ -388,7 +388,6 @@ public actor AccountStore: AccountStoring {
 
     private func registerActiveIdentity(_ identity: AccountIdentity, credential bytes: Data) throws {
         try CredentialFileLock.withLock(home: activeHomeURL) {
-          try CredentialFileLock.withLock(home: activeHomeURL, nativeAuth: true) {
             guard try readChecked(activeHomeURL.appending(path: "auth.json")) == bytes else {
                 throw RuntimeSwitchError.credentialChanged
             }
@@ -396,7 +395,6 @@ public actor AccountStore: AccountStoring {
             if let profile = current.accounts.first(where: { identity.matches($0) }) {
                 let home = profileHome(id: profile.id)
                 try CredentialFileLock.withLock(home: home) {
-                  try CredentialFileLock.withLock(home: home, nativeAuth: true) {
                     let destination = home.appending(path: "auth.json")
                     let saved = fileManager.fileExists(atPath: destination.path) ? try readChecked(destination) : bytes
                     let selected = try synchronizedCredential(active: bytes, saved: saved, profile: profile)
@@ -405,7 +403,6 @@ public actor AccountStore: AccountStoring {
                     }
                     if bytes != selected { try secureAtomicWrite(selected, to: activeHomeURL.appending(path: "auth.json")) }
                     try recordCredentialGeneration(selected, profileID: profile.id)
-                  }
                 }
                 if current.activeAccountID != profile.id { try commitActiveAccountID(profile.id) }
             } else {
@@ -413,7 +410,6 @@ public actor AccountStore: AccountStoring {
                     email: identity.email, accountID: identity.accountID, createdAt: Date(), lastUsedAt: Date(), userID: identity.userID)
                 try importProfile(candidate, credential: bytes)
             }
-          }
         }
     }
 
@@ -626,14 +622,12 @@ public actor AccountStore: AccountStoring {
         try fileManager.createDirectory(at: activeHomeURL, withIntermediateDirectories: true)
         let destination = activeHomeURL.appending(path: "auth.json")
         return try CredentialFileLock.withLock(home: activeHomeURL) {
-          try CredentialFileLock.withLock(home: activeHomeURL, nativeAuth: true) {
             if let expected {
                 guard fileManager.fileExists(atPath: destination.path), try readChecked(destination) == expected else {
                     throw RuntimeSwitchError.credentialChanged
                 }
             }
             return try CredentialFileLock.withLock(home: profileHome(id: id)) {
-              try CredentialFileLock.withLock(home: profileHome(id: id), nativeAuth: true) {
                 let bytes = try readChecked(source)
                 if expected != nil {
                     guard let identity = try CredentialIdentity.decode(bytes), identity.matches(profile) else {
@@ -643,9 +637,7 @@ public actor AccountStore: AccountStoring {
                 try secureAtomicWrite(bytes, to: destination)
                 try recordCredentialGeneration(bytes, profileID: id)
                 return bytes
-              }
             }
-          }
         }
     }
 

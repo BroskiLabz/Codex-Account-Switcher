@@ -8,9 +8,9 @@ final class CredentialFileLock: @unchecked Sendable {
     private var descriptor: Int32
     private let mutex = NSLock()
 
-    private init(home: URL, nativeAuth: Bool = false) throws {
+    private init(path: URL) throws {
         #if canImport(Darwin)
-        descriptor = Darwin.open(home.appending(path: nativeAuth ? "auth.lock" : ".switcher-auth.lock").path,
+        descriptor = Darwin.open(path.path,
             O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         var info = stat()
@@ -42,14 +42,20 @@ final class CredentialFileLock: @unchecked Sendable {
         #endif
     }
 
-    static func withLock<T>(home: URL, nativeAuth: Bool = false, _ body: () throws -> T) throws -> T {
-        let lock = try CredentialFileLock(home: home, nativeAuth: nativeAuth)
-        defer { lock.release() }
+    static func withLock<T>(home: URL, _ body: () throws -> T) throws -> T {
+        let paths = [home.appending(path: ".switcher-auth.lock"), home.appending(path: "auth.lock"),
+                     home.appending(path: "auth.json").resolvingSymlinksInPath().appendingPathExtension("lock")]
+        var locks: [CredentialFileLock] = []
+        defer { for lock in locks.reversed() { lock.release() } }
         let deadline = Date().addingTimeInterval(10)
-        while try !lock.tryLock() {
-            try Task.checkCancellation()
-            guard Date() < deadline else { throw CodexClientError.timeout }
-            Thread.sleep(forTimeInterval: 0.01)
+        for path in paths {
+            let lock = try CredentialFileLock(path: path)
+            locks.append(lock)
+            while try !lock.tryLock() {
+                try Task.checkCancellation()
+                guard Date() < deadline else { throw CodexClientError.timeout }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
         }
         return try body()
     }

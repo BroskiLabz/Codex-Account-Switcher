@@ -102,6 +102,20 @@ struct CredentialIntegrityTests {
         #expect(await runtime.calls == ["prepare", "select:b", "select:a"])
     }
 
+    @Test func indeterminateSelectionCannotAttemptRollbackOrRelease() async throws {
+        let fixture = try await IntegrityFixture()
+        defer { fixture.clean() }
+        let active = try Data(contentsOf: fixture.live)
+        let runtime = IntegrityRuntime(live: fixture.live, replacement: nil, changeDuringPrepare: false,
+                                       indeterminateSelect: true)
+        await #expect(throws: RuntimeSwitchError.indeterminate) {
+            try await SeamlessSwitchService(store: fixture.store, runtime: runtime).switchAccount(to: fixture.b.id)
+        }
+        #expect(await runtime.calls == ["prepare", "select:b"])
+        #expect(try Data(contentsOf: fixture.live) == active)
+        #expect(try await fixture.store.loadRegistry().activeAccountID == fixture.a.id)
+    }
+
     @Test @MainActor func activeQuotaUsesTheCanonicalHomeAndInactiveQuotaUsesItsProfile() async throws {
         let fixture = try await IntegrityFixture()
         defer { fixture.clean() }
@@ -118,7 +132,7 @@ struct CredentialIntegrityTests {
 
     @Test func nativeAuthLocksProtectTheCompareAndSwap() async throws {
         #if os(macOS)
-        for mode in ["flock", "lockf"] {
+        for (sidecar, mode) in [("auth.lock", "flock"), ("auth.lock", "lockf"), ("auth.json.lock", "flock")] {
             let fixture = try await IntegrityFixture()
             defer { fixture.clean() }
             let original = try Data(contentsOf: fixture.live)
@@ -135,7 +149,7 @@ struct CredentialIntegrityTests {
                     os.write(1, b'1')
                     sys.stdin.buffer.read(1)
                     pathlib.Path(sys.argv[3]).write_bytes(pathlib.Path(sys.argv[4]).read_bytes())
-                """, fixture.active.appending(path: "auth.lock").path, mode, fixture.live.path, replacementFile.path]
+                """, fixture.active.appending(path: sidecar).path, mode, fixture.live.path, replacementFile.path]
             process.standardInput = input
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
@@ -192,9 +206,11 @@ private actor IntegrityRuntime: RuntimeAccountSwitching {
     let live: URL
     let replacement: Data?
     let changeDuringPrepare: Bool
+    let indeterminateSelect: Bool
     var calls: [String] = []
-    init(live: URL, replacement: Data?, changeDuringPrepare: Bool) {
+    init(live: URL, replacement: Data?, changeDuringPrepare: Bool, indeterminateSelect: Bool = false) {
         self.live = live; self.replacement = replacement; self.changeDuringPrepare = changeDuringPrepare
+        self.indeterminateSelect = indeterminateSelect
     }
     func prepare(profileHome: URL) throws {
         calls.append("prepare")
@@ -202,6 +218,7 @@ private actor IntegrityRuntime: RuntimeAccountSwitching {
     }
     func select(profileHome: URL, expectedAccountID: String) throws {
         calls.append("select:\(expectedAccountID)")
+        if indeterminateSelect { throw RuntimeSwitchError.indeterminate }
         if !changeDuringPrepare, expectedAccountID == "b", let replacement { try replacement.write(to: live) }
     }
     func release() { calls.append("release") }
