@@ -6,6 +6,17 @@ import SwitcherPlatform
 @testable import SwitcherCore
 
 struct WindowsProfileRemovalTests {
+    @Test func credentialDigestUsesNativeSHA256() {
+        let input = Data("abc".utf8)
+        var digest = [UInt8](repeating: 0, count: 32)
+        let error = input.withUnsafeBytes { buffer in
+            switcher_sha256(buffer.baseAddress, buffer.count, &digest)
+        }
+        #expect(error == 0)
+        #expect(digest.map { String(format: "%02x", $0) }.joined()
+                == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     @Test(arguments: [false, true])
     func removesLongPluginCacheAndPreservesTheActiveAccount(readOnly: Bool) async throws {
         let fixture = try RemovalFixture()

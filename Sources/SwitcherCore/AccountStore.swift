@@ -437,6 +437,13 @@ public actor AccountStore: AccountStoring {
     private func credentialDigest(_ bytes: Data) throws -> String {
         #if canImport(CryptoKit)
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #elseif os(Windows)
+        var digest = [UInt8](repeating: 0, count: 32)
+        let error = bytes.withUnsafeBytes { input in
+            switcher_sha256(input.baseAddress, input.count, &digest)
+        }
+        guard error == 0 else { throw windowsError(error) }
+        return digest.map { String(format: "%02x", $0) }.joined()
         #else
         throw CodexClientError.processLaunchFailed("Credential reconciliation requires macOS CryptoKit.")
         #endif

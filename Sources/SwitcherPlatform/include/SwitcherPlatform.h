@@ -8,4 +8,5 @@ uint32_t switcher_atomic_write(const char *utf8_path, const void *bytes, size_t 
 uint32_t switcher_check_path(const char *utf8_path);
 // Remove a directory tree using extended-length Windows paths, rejecting reparse points.
 uint32_t switcher_remove_directory(const char *utf8_path);
+uint32_t switcher_sha256(const void *bytes, size_t count, unsigned char digest[32]);
 #endif

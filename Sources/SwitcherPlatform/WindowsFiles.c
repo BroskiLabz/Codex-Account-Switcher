@@ -2,11 +2,22 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <bcrypt.h>
 #include <sddl.h>
 #include <aclapi.h>
 #include <objbase.h>
 #include <wchar.h>
 #include <stdlib.h>
+
+uint32_t switcher_sha256(const void *bytes, size_t count, unsigned char digest[32]) {
+    if (count > MAXULONG) return ERROR_INVALID_PARAMETER;
+    BCRYPT_ALG_HANDLE algorithm = NULL;
+    NTSTATUS status = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0);
+    if (status < 0) return ERROR_GEN_FAILURE;
+    status = BCryptHash(algorithm, NULL, 0, (PUCHAR)bytes, (ULONG)count, digest, 32);
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    return status < 0 ? ERROR_GEN_FAILURE : ERROR_SUCCESS;
+}
 
 static wchar_t *wide_path(const char *path) {
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
@@ -224,6 +235,7 @@ uint32_t switcher_atomic_write(const char *utf8_path, const void *bytes, size_t 
     free(path); return error;
 }
 #else
+uint32_t switcher_sha256(const void *bytes, size_t count, unsigned char digest[32]) { (void)bytes; (void)count; (void)digest; return 1; }
 uint32_t switcher_restrict_path(const char *path, int directory) { (void)path; (void)directory; return 0; }
 uint32_t switcher_atomic_write(const char *path, const void *bytes, size_t count) { (void)path; (void)bytes; (void)count; return 0; }
 uint32_t switcher_check_path(const char *path) { (void)path; return 0; }
