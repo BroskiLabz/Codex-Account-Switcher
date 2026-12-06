@@ -591,14 +591,18 @@ public actor AccountStore: AccountStoring {
         guard let activeID = current.activeAccountID else {
             throw AccountStoreError.activeProfileMissing
         }
-        guard current.accounts.contains(where: { $0.id == activeID }) else {
+        guard let profile = current.accounts.first(where: { $0.id == activeID }) else {
             throw AccountStoreError.activeProfileMissing
         }
         let source = activeHomeURL.appending(path: "auth.json")
         guard fileManager.fileExists(atPath: source.path) else {
             throw AccountStoreError.activeCredentialMissing
         }
-        try copyCredential(from: source, to: profileHome(id: activeID).appending(path: "auth.json"))
+        let bytes = try readChecked(source)
+        guard let identity = try CredentialIdentity.decode(bytes), identity.matches(profile) else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        try registerActiveIdentity(identity, credential: bytes)
     }
 
     public func activateTargetCredential(id: UUID) throws {
@@ -686,11 +690,6 @@ public actor AccountStore: AccountStoring {
             try checkPath(legacyResetLogURL)
             try? fileManager.moveItem(at: legacyResetLogURL, to: resetExpiryLogURL)
         }
-    }
-
-    private func copyCredential(from source: URL, to destination: URL) throws {
-        let bytes = try readChecked(source)
-        try secureAtomicWrite(bytes, to: destination)
     }
 
     private func checkPath(_ path: URL) throws {

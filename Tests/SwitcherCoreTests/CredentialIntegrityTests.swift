@@ -3,13 +3,15 @@ import Testing
 @testable import SwitcherCore
 
 struct CredentialIntegrityTests {
-    @Test func aRenewedSavedCredentialIsNotDowngradedAcrossRestart() async throws {
+    @Test(arguments: [false, true])
+    func aRenewedSavedCredentialIsNotDowngradedAcrossRestart(saveOnly: Bool) async throws {
         let fixture = try await IntegrityFixture()
         defer { fixture.clean() }
         let newer = try fixture.credential("a", token: "renewed-a")
         try newer.write(to: fixture.savedA)
         let reopened = AccountStore(baseURL: fixture.base, activeHomeURL: fixture.active)
-        _ = try await reopened.syncActiveCredential()
+        if saveOnly { try await reopened.saveCurrentCredential() }
+        else { _ = try await reopened.syncActiveCredential() }
         #expect(try Data(contentsOf: fixture.savedA) == newer)
         #expect(try Data(contentsOf: fixture.live) == newer)
         let generations = fixture.base.appending(path: "credential-generations.json")
