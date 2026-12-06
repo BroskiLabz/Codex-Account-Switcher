@@ -9,3 +9,7 @@
 - Recovered C1 timeout: on Darwin combining flock and lockf on one auth.lock descriptor can conflict with the process itself (EWOULDBLOCK). Use one shared flock protocol across Swift and Python; do not stack advisory-lock APIs.
 
 - Independent integrated review reproduced recovery-state drift: a retained runtime actor can keep an old lease even after Desktop reconnects, while a separate health-check adapter incorrectly restores Ready. Recovery must reconcile the lease or prove old participants gone; health must not confirm an unresolved transaction.
+
+- LIVE-B16: Actual Desktop initializes without the optional initialized notification. The bridge must recognize only a matching successful initialize reply with valid version metadata. Existing fixtures always sent the notification and hid a real readiness failure. Native notification-free regression reproduced and fixed it.
+
+- LIVE-B17: The stdio wrapper changes the native child's immediate parent, invalidating CODEX_MCP_PARENT_PID. Matching native source and a three-way native transport probe confirmed that truthful parent re-advertisement restores the bound MCP path without changing socket ownership or weakening authorization.

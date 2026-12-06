@@ -71,9 +71,40 @@
       ],
       "title": "Full regression, native experiments, packaging and target acceptance",
       "gate": "All local checks pass; executed target status separately recorded; no unsupported success claim",
-      "progress": "207 Swift,38 Python,3 release checks, final native regression and release package passed. Live Desktop/two-account acceptance needs a deliberate target test that would restart the active application.",
+      "progress": "Actual initial restart found2startupdefects; bothfixed andnative-proven. Rebuilthelper requiresmanualreload dueCodexGUIrestriction beforeapprovedtwo-account livehandoff. Startingaccountunchanged.",
       "local_gate": "passed",
       "target_gate": "not_performed"
+    },
+    {
+      "id": "LIVE-B16",
+      "owner": "live_initialization_fix",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [],
+      "title": "Recognize actual Desktop notification-free initialization",
+      "gate": "Red-to-green bundled-native reproduction, independent review, focused and full Python regressions",
+      "progress": "Integrated, independently reviewed, Python45/native regressions and signed package passed; running Desktop reload still needed."
+    },
+    {
+      "id": "LIVE-B17",
+      "owner": "live_initialization_fix",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [],
+      "title": "Preserve native Desktop MCP bindings across wrapper process",
+      "gate": "Truthful immediate-parent relay preserves socket-owner/security checks; isolated native binding proof and independent review",
+      "progress": "Integrated, independently reviewed, Python45/native regressions and signed package passed; running Desktop reload still needed."
+    },
+    {
+      "id": "LIVE-DRIVER-1",
+      "owner": "live_handoff_driver",
+      "state": "review",
+      "depends_on": [
+        "LIVE-B16",
+        "LIVE-B17"
+      ],
+      "title": "Detached production-service live handoff and restoration harness",
+      "progress": "Compiled and syntheticself-check/dryrunPASS. Explicitexecute notrun; requirespost-restarthealthandprivateconfig."
     }
   ]
 }

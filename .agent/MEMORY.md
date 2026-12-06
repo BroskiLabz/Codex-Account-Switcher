@@ -16,3 +16,10 @@
 
 - Integrated code `432f159d97819d5c31ea232580ae6817f306f0969d31bbc226db2ab96013e36d`; all audited local repairs independently reviewed. Full Swift207/22suites, Python38, release3 and final native persisted-chat handoff passed. Release app rebuilt and signature verified. See reports/final-verification.md.
 - Live Desktop/two-account acceptance remains outstanding. No real auth mutation or live restart performed. Repair branch is local and unpushed.
+
+# Live startup follow-up
+
+- The user-approved manual Desktop restart exposed two bugs: readiness depended on an optional notification, and the wrapper invalidated native MCP parent bindings. Both are repaired in `111f649` and `a9886fc`. Independent review, 45 Python tests, native handoff, native MCP binding probe, and the updated signed package passed. No Swift production source changed since the 207-test run.
+- The running helper still has the old code. The next manual action is **Set up automatic switching → Restart Codex** again. Existing approval remains valid. After the user continues, verify initialized/identityKnown/canSwitch and restored MCP tools before any real handoff.
+- The original account selection and active credential person/workspace are preserved. The private checkpoint and compiled production-service QA driver are under ignored `.gravitas/sessions/live-desktop-test`.
+- Execute the driver only after healthy readiness, with its explicit `--execute` flag and a fresh private configuration. It must run detached: a synchronous prepare inside an active chat tool call deadlocks its own request barrier. Never force recovery from an unknown lease or overwrite an external account change.

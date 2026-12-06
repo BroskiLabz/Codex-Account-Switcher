@@ -15,3 +15,7 @@
 - D010: Canonical credential synchronization uses a shared lock order and bounded compare-and-replace. Never hold a credential file lock across waiting for model request boundaries or native account RPCs.
 
 - D011: Matching native source and executed native login prove two Codex locks: outer auth.lock and committed-storage auth.json.lock. Short credential CAS operations take .switcher-auth.lock, then auth.lock, then auth.json.lock. No lock is held while awaiting account RPC/network requests.
+
+- D012: User explicitly approved one controlled real Desktop restart and two-account handoff in a harmless disposable chat, followed by restoring the starting account. This approval supersedes D004 for this test only. Private account names/IDs and restoration checkpoints stay under ignored `.gravitas/sessions/live-desktop-test`; public reports use A/B labels.
+
+- D013: Relay only truthful immediate launcher PID through the Python bridge when inherited MCP parent metadata belongs to its actual parent and contains valid native bindings. Preserve the binding bytes and original socket-owner PID; keep native peer PID/UID and code-signing validation unchanged. Never use broad FD inheritance or disable socket authorization.

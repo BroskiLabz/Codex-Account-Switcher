@@ -1,9 +1,9 @@
 {
-  "code_commit": "432f159d97819d5c31ea232580ae6817f306f0969d31bbc226db2ab96013e36d",
+  "code_commit": "a9886fc36f44e0c3e0e2dc3ce8e97913fc741f42018788a6ec4edb28487af11f",
   "branch": "fix/reliable-account-switching",
   "baseline": "973cf37",
   "local_acceptance": "PASS",
-  "desktop_live_service_acceptance": "NOT_PERFORMED",
+  "desktop_live_service_acceptance": "INITIAL_STARTUP_FAILED; FIXED_HELPER_RELOAD_PENDING",
   "checks": {
     "swift": {
       "passed": 207,
@@ -18,10 +18,12 @@
           "name": "installedCliUsesOnlyAnIsolatedEmptyHome",
           "reason": "optional installed-CLI check not enabled; bundled native integration executed separately"
         }
-      ]
+      ],
+      "code_commit": "432f159d97819d5c31ea232580ae6817f306f0969d31bbc226db2ab96013e36d",
+      "new_swift_changes_since_run": false
     },
     "python": {
-      "passed": 38,
+      "passed": 45,
       "command": "/usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_bridge.py'"
     },
     "release": {
@@ -32,6 +34,7 @@
       "result": "PASS",
       "runtime": "codex-cli 0.174.0-alpha.17",
       "persistedOpenAIResume": true,
+      "notificationFreeInitialization": true,
       "unconnectedReuse": true,
       "sameTurn": true,
       "accounts": [
@@ -51,13 +54,23 @@
       "upstream_feed": false,
       "path": "/Users/pernavjain/Documents/codex_account_switcher/.build/arm64-apple-macosx/release/Codex Automatic Account Switcher.app",
       "executable_sha256": "8064c2aabe4c928ca7513c941b48a0bdbaefa9336dd60328fe9f356dbdfe6705",
-      "helper_sha256": "326ea1a3291aa2d9b70b46c9043ab52faa3414134acd4dbec36df6aafa6926f7"
+      "helper_sha256": "d41bacc3a73d0cb38e20048631f92d85412ef155f14d7c4ab5ee2018f73b39f0",
+      "source_commit": "a9886fc36f44e0c3e0e2dc3ce8e97913fc741f42018788a6ec4edb28487af11f"
     },
     "credential_pattern_scan": {
       "findings": 0,
       "scope": "tracked files; not a full security certification"
     },
-    "diff_check": "PASS"
+    "diff_check": "PASS",
+    "native_parent_bindings": {
+      "direct": "bound_transport",
+      "repaired_wrapper": "bound_transport",
+      "stale_parent": "fallback_transport",
+      "all_clean_native_exit": true,
+      "credentials": "synthetic_only",
+      "probe": ".agent/reports/native-mcp-binding-probe.py",
+      "independent_review": "PASS"
+    }
   },
   "independent_review": {
     "core": "ACCEPT by runtime_finish and integration_review",
@@ -71,8 +84,26 @@
     "Windows CNG compile/execution not performed",
     "Remote GitHub Actions workflow not run"
   ],
-  "user_credentials_modified": false,
-  "user_desktop_restarted": false,
+  "user_desktop_restarted": true,
   "pushed": false,
-  "status": "LOCAL_VERIFIED_TARGET_PENDING"
+  "status": "LOCAL_VERIFIED_LIVE_FIXES_PENDING_RELOAD",
+  "live_desktop_test": {
+    "user_approved": true,
+    "restart_executed_by_user": true,
+    "existing_chat_continued": true,
+    "local_transport": "stdio_connected",
+    "durable_transport": "websocket_connected",
+    "provider_resume_mismatch_count": 0,
+    "cloud_originator_failure_count": 0,
+    "discovered_issues": [
+      "LIVE-B16 notification-free initialization",
+      "LIVE-B17 native MCP immediate-parent binding"
+    ],
+    "corrected_helper_running": false,
+    "account_switches_executed": 0,
+    "starting_account_unchanged": true
+  },
+  "restart_executed_by": "user via approved setup",
+  "qa_account_selection_changed": false,
+  "qa_copied_credentials": false
 }
