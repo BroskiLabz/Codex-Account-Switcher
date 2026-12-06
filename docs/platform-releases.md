@@ -6,4 +6,4 @@ This extraction supports the macOS menu-bar app. Upstream Windows, website, sign
 
 `node scripts/validate-release-tag.mjs v0.2.3` checks the shared-core version and packaging default. `RELEASE_VERSION` can override the bundle version for an explicitly prepared release.
 
-`.github/workflows/ci.yml` runs the supported Swift, bridge, release-configuration, and packaging checks. Its artifact is a local test build. A public release still requires an explicitly configured Developer ID/notarization and distribution process. Existing native-engine checks require an installed compatible Codex executable and are run separately from hosted CI.
+`.github/workflows/ci.yml` runs the supported Swift, bridge, release-configuration, and packaging checks. The workflow selects Xcode 26.2, initializes checkout with SHA-256 objects to match the remote, and archives the app with `ditto` to preserve permissions and symlinks. Its artifact is a local test build. A public release still requires an explicitly configured Developer ID/notarization and distribution process. Existing native-engine checks require an installed compatible Codex executable and are run separately from hosted CI.

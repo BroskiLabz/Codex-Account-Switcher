@@ -8,10 +8,16 @@ jobs:
   macos:
     runs-on: macos-26
     timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
       - name: Toolchain
-        run: swift --version
+        run: xcrun swift --version
       - name: Swift regression tests
         run: ./scripts/run-tests.sh
       - name: Bridge regression tests
@@ -20,7 +26,9 @@ jobs:
         run: node --test scripts/tests/*.test.mjs
       - name: Package local app
         run: ./scripts/package-local-app.sh
+      - name: Archive app preserving permissions and symlinks
+        run: ditto -c -k --sequesterRsrc --keepParent ".build/$(uname -m)-apple-macosx/release/Codex Automatic Account Switcher.app" "$RUNNER_TEMP/Codex-Automatic-Account-Switcher.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-local-build
-          path: .build/*/release/Codex Automatic Account Switcher.app
+          path: ${{ runner.temp }}/Codex-Automatic-Account-Switcher.zip

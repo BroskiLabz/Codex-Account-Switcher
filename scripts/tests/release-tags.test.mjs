@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { validateReleaseTag } from '../validate-release-tag.mjs';
 
 test('release tags match both supported macOS version sources', () => {
@@ -32,4 +33,21 @@ test('CI verifies and packages the supported app without publishing an upstream 
   assert.doesNotMatch(workflow, /gh release create|prepare-feeds|windows\//);
   const packageScript = fs.readFileSync('scripts/package-local-app.sh', 'utf8');
   assert.doesNotMatch(packageScript, /SUFeedURL|SUPublicEDKey|liuzhao1225/);
+});
+
+
+test('the extracted release surface needs neither omitted projects nor upstream signing keys', () => {
+  for (const file of ['scripts/package-windows.ps1', 'scripts/prepare-feeds.mjs',
+    'scripts/sign-windows-update.mjs', 'scripts/sparkle-public-key.txt', 'scripts/tests/site-language.test.mjs']) {
+    assert.equal(fs.existsSync(file), false, `Unsupported upstream surface remains: ${file}`);
+  }
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'switcher-sha256-'));
+  try {
+    execFileSync('git', ['init', '--quiet', directory], { env: { ...process.env, GIT_DEFAULT_HASH: 'sha256' } });
+    assert.equal(execFileSync('git', ['-C', directory, 'rev-parse', '--show-object-format'], { encoding: 'utf8' }).trim(), 'sha256');
+  } finally { fs.rmSync(directory, { recursive: true }); }
+  const workflow = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(workflow, /GIT_DEFAULT_HASH: sha256/);
+  assert.match(workflow, /DEVELOPER_DIR: \/Applications\/Xcode_26\.2\.app/);
+  assert.match(workflow, /ditto -c -k --sequesterRsrc --keepParent/);
 });
