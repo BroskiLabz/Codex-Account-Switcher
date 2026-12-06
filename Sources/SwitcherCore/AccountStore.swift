@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -65,6 +68,7 @@ public actor AccountStore: AccountStoring {
     private var settingsURL: URL { baseURL.appending(path: "settings.json") }
     private var subscriptionCacheURL: URL { baseURL.appending(path: "subscription-cache.json") }
     private var usageCacheURL: URL { baseURL.appending(path: "usage-cache.json") }
+    private var credentialGenerationsURL: URL { baseURL.appending(path: "credential-generations.json") }
     private var profilesURL: URL { baseURL.appending(path: "accounts", directoryHint: .isDirectory) }
     private var legacyResetLogURL: URL { baseURL.appending(path: "reset-expiry-experiment.jsonl") }
     public nonisolated var resetExpiryLogURL: URL { baseURL.appending(path: "auto-reset.jsonl") }
@@ -134,15 +138,24 @@ public actor AccountStore: AccountStoring {
         }
         var loaded = try Self.decoder.decode(AccountRegistry.self, from: readChecked(accountsURL))
         var changed = false
-        for index in loaded.accounts.indices where loaded.accounts[index].accountID == nil {
+        for index in loaded.accounts.indices where loaded.accounts[index].accountID == nil || loaded.accounts[index].userID == nil {
             let profile = loaded.accounts[index]
             if let identity = try CredentialIdentity.read(from: profileHome(id: profile.id)) {
                 if let expected = profile.email, let actual = identity.email,
                    expected.caseInsensitiveCompare(actual) != .orderedSame {
                     throw AccountStoreError.activeCredentialMismatch
                 }
-                loaded.accounts[index].accountID = identity.accountID
-                changed = true
+                if let expected = profile.accountID, expected != identity.accountID {
+                    throw AccountStoreError.activeCredentialMismatch
+                }
+                if profile.accountID == nil {
+                    loaded.accounts[index].accountID = identity.accountID
+                    changed = true
+                }
+                if let userID = identity.userID, profile.userID == nil {
+                    loaded.accounts[index].userID = userID
+                    changed = true
+                }
             }
         }
         if changed { try saveRegistry(loaded) }
@@ -343,6 +356,7 @@ public actor AccountStore: AccountStoring {
     private func importProfile(_ profile: AccountProfile, credential: Data) throws {
         let home = try createProfileDirectory(id: profile.id)
         try secureAtomicWrite(credential, to: home.appending(path: "auth.json"))
+        try recordCredentialGeneration(credential, profileID: profile.id)
 
         var current = try loadRegistry()
         current.accounts.append(profile)
@@ -357,12 +371,13 @@ public actor AccountStore: AccountStoring {
         }
         try restrictPermissions(authURL, directory: false)
         var current = try loadRegistry()
-        let identity = AccountIdentity(accountID: profile.accountID, email: profile.email)
+        let identity = AccountIdentity(accountID: profile.accountID, email: profile.email, userID: profile.userID)
         guard !current.accounts.contains(where: { identity.matches($0) }) else {
             throw AccountStoreError.duplicateAccount
         }
         current.accounts.append(profile)
         try saveRegistry(current)
+        try recordCredentialGeneration(readChecked(authURL), profileID: profile.id)
     }
 
     public func discardUnregisteredProfile(id: UUID) throws {
@@ -372,21 +387,94 @@ public actor AccountStore: AccountStoring {
     }
 
     private func registerActiveIdentity(_ identity: AccountIdentity, credential bytes: Data) throws {
-        let current = try loadRegistry()
-        if let profile = current.accounts.first(where: { identity.matches($0) }) {
-            let destination = profileHome(id: profile.id).appending(path: "auth.json")
-            if try readChecked(destination) != bytes { try secureAtomicWrite(bytes, to: destination) }
-            if current.activeAccountID != profile.id { try commitActiveAccountID(profile.id) }
-        } else {
-            let candidate = AccountProfile(id: UUID(), displayName: identity.suggestedDisplayName,
-                email: identity.email, accountID: identity.accountID, createdAt: Date(), lastUsedAt: Date())
-            try importProfile(candidate, credential: bytes)
+        try CredentialFileLock.withLock(home: activeHomeURL) {
+          try CredentialFileLock.withLock(home: activeHomeURL, nativeAuth: true) {
+            guard try readChecked(activeHomeURL.appending(path: "auth.json")) == bytes else {
+                throw RuntimeSwitchError.credentialChanged
+            }
+            let current = try loadRegistry()
+            if let profile = current.accounts.first(where: { identity.matches($0) }) {
+                let home = profileHome(id: profile.id)
+                try CredentialFileLock.withLock(home: home) {
+                  try CredentialFileLock.withLock(home: home, nativeAuth: true) {
+                    let destination = home.appending(path: "auth.json")
+                    let saved = fileManager.fileExists(atPath: destination.path) ? try readChecked(destination) : bytes
+                    let selected = try synchronizedCredential(active: bytes, saved: saved, profile: profile)
+                    if saved != selected || !fileManager.fileExists(atPath: destination.path) {
+                        try secureAtomicWrite(selected, to: destination)
+                    }
+                    if bytes != selected { try secureAtomicWrite(selected, to: activeHomeURL.appending(path: "auth.json")) }
+                    try recordCredentialGeneration(selected, profileID: profile.id)
+                  }
+                }
+                if current.activeAccountID != profile.id { try commitActiveAccountID(profile.id) }
+            } else {
+                let candidate = AccountProfile(id: UUID(), displayName: identity.suggestedDisplayName,
+                    email: identity.email, accountID: identity.accountID, createdAt: Date(), lastUsedAt: Date(), userID: identity.userID)
+                try importProfile(candidate, credential: bytes)
+            }
+          }
         }
+    }
+
+    private func synchronizedCredential(active: Data, saved: Data, profile: AccountProfile) throws -> Data {
+        guard active != saved else { return active }
+        guard let savedIdentity = try CredentialIdentity.decode(saved), savedIdentity.matches(profile) else {
+            throw AccountStoreError.activeCredentialMismatch
+        }
+        let current = try ParsedCredential.decode(active)
+        let previous = try ParsedCredential.decode(saved)
+        if let currentDate = current.lastRefresh, let previousDate = previous.lastRefresh, currentDate != previousDate {
+            return currentDate > previousDate ? active : saved
+        }
+        let baseline = try credentialGenerations()[profile.id.uuidString]
+        if baseline == (try credentialDigest(saved)) { return active }
+        if baseline == (try credentialDigest(active)) { return saved }
+        throw AccountStoreError.credentialConflict
+    }
+
+    private func credentialGenerations() throws -> [String: String] {
+        guard fileManager.fileExists(atPath: credentialGenerationsURL.path) else { return [:] }
+        return try Self.decoder.decode([String: String].self, from: readChecked(credentialGenerationsURL))
+    }
+
+    private func credentialDigest(_ bytes: Data) throws -> String {
+        #if canImport(CryptoKit)
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #else
+        throw CodexClientError.processLaunchFailed("Credential reconciliation requires macOS CryptoKit.")
+        #endif
+    }
+
+    private func recordCredentialGeneration(_ bytes: Data, profileID: UUID) throws {
+        var generations = try credentialGenerations()
+        let digest = try credentialDigest(bytes)
+        guard generations[profileID.uuidString] != digest else { return }
+        generations[profileID.uuidString] = digest
+        try writeJSON(generations, to: credentialGenerationsURL)
+    }
+
+    func activeCredentialSnapshot() throws -> Data {
+        try CredentialFileLock.withLock(home: activeHomeURL) {
+            try readChecked(activeHomeURL.appending(path: "auth.json"))
+        }
+    }
+
+    func assertActiveCredential(_ expected: Data) throws {
+        guard try activeCredentialSnapshot() == expected else { throw RuntimeSwitchError.credentialChanged }
+    }
+
+    func activateTargetCredential(id: UUID, replacing expected: Data) throws -> Data {
+        try installCredential(id: id, replacing: expected)
+    }
+
+    func restoreActiveCredential(id: UUID, replacing expected: Data) throws {
+        _ = try installCredential(id: id, replacing: expected)
     }
 
     private func readActiveCredential() throws -> (bytes: Data, identity: AccountIdentity)? {
         guard activeCredentialExists() else { return nil }
-        let bytes = try readChecked(activeHomeURL.appending(path: "auth.json"))
+        let bytes = try activeCredentialSnapshot()
         guard let identity = try CredentialIdentity.decode(bytes) else {
             throw CodexClientError.identityUnavailable
         }
@@ -524,7 +612,11 @@ public actor AccountStore: AccountStoring {
     }
 
     private func installCredential(id: UUID) throws {
-        _ = try profile(id: id)
+        _ = try installCredential(id: id, replacing: nil)
+    }
+
+    private func installCredential(id: UUID, replacing expected: Data?) throws -> Data {
+        let profile = try profile(id: id)
         let source = profileHome(id: id).appending(path: "auth.json")
         guard fileManager.fileExists(atPath: source.path) else {
             throw AccountStoreError.targetCredentialMissing
@@ -533,7 +625,28 @@ public actor AccountStore: AccountStoring {
         try checkPath(activeHomeURL)
         try fileManager.createDirectory(at: activeHomeURL, withIntermediateDirectories: true)
         let destination = activeHomeURL.appending(path: "auth.json")
-        try copyCredential(from: source, to: destination)
+        return try CredentialFileLock.withLock(home: activeHomeURL) {
+          try CredentialFileLock.withLock(home: activeHomeURL, nativeAuth: true) {
+            if let expected {
+                guard fileManager.fileExists(atPath: destination.path), try readChecked(destination) == expected else {
+                    throw RuntimeSwitchError.credentialChanged
+                }
+            }
+            return try CredentialFileLock.withLock(home: profileHome(id: id)) {
+              try CredentialFileLock.withLock(home: profileHome(id: id), nativeAuth: true) {
+                let bytes = try readChecked(source)
+                if expected != nil {
+                    guard let identity = try CredentialIdentity.decode(bytes), identity.matches(profile) else {
+                        throw AccountStoreError.activeCredentialMismatch
+                    }
+                }
+                try secureAtomicWrite(bytes, to: destination)
+                try recordCredentialGeneration(bytes, profileID: id)
+                return bytes
+              }
+            }
+          }
+        }
     }
 
     public func commitActiveAccountID(_ id: UUID) throws {

@@ -316,11 +316,19 @@ open class AccountController {
         var observations: [(account: AccountProfile, usage: WeeklyUsage?, error: String?, previous: WeeklyUsage?)] = []
         await withTaskGroup(of: UsageRefreshResult.self) { group in
             for account in accounts {
+                let isActive = account.id == activeAccountID
                 group.addTask { [store, codex] in
                     do {
-                        let home = await store.profileHome(id: account.id)
+                        let home = isActive ? await store.activeCodexHome() : await store.profileHome(id: account.id)
                         try Task.checkCancellation()
-                        return .success(account.id, try await codex.readWeeklyUsage(profileHome: home))
+                        guard try CredentialIdentity.read(from: home)?.matches(account) == true else {
+                            throw AccountStoreError.activeCredentialMismatch
+                        }
+                        let usage = try await codex.readWeeklyUsage(profileHome: home)
+                        guard try CredentialIdentity.read(from: home)?.matches(account) == true else {
+                            throw AccountStoreError.activeCredentialMismatch
+                        }
+                        return .success(account.id, usage)
                     } catch {
                         return .failure(account.id, error.localizedDescription)
                     }
@@ -517,7 +525,8 @@ open class AccountController {
                 email: identity.email,
                 accountID: identity.accountID,
                 createdAt: Date(),
-                lastUsedAt: nil
+                lastUsedAt: nil,
+                userID: identity.userID
             )
             try await store.addProfile(profile)
             let registry = try await store.loadRegistry()
@@ -746,7 +755,7 @@ open class AccountController {
                 var result = ResetExpiryEvent(resetAttempted: true, timestamp: Date(), event: "reset_result",
                     profileID: profile.id, account: profile.displayName, creditID: creditID,
                     expiresAt: expiry, checkpointMinutes: checkpoint.checkpointMinutes, idempotencyKey: key)
-                let home = await store.profileHome(id: profile.id)
+                let home = profile.id == activeAccountID ? await store.activeCodexHome() : await store.profileHome(id: profile.id)
                 do {
                     try Task.checkCancellation()
                     guard settings.autoResetEnabled, autoReset?.generation == tracker.generation else { return }
@@ -866,8 +875,10 @@ open class AccountController {
 
     private func syncActiveIdentity() async throws {
         do {
+            let activeHome = await store.activeCodexHome()
             let registry = try await store.syncActiveCredential(beforeUpdatingProfile: { [codex] home in
                 try await codex.stopUsageSession(profileHome: home)
+                if home != activeHome { try await codex.stopUsageSession(profileHome: activeHome) }
             })
             withBatchedUpdates {
                 apply(registry)

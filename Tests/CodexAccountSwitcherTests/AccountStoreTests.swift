@@ -494,7 +494,7 @@ struct AccountStoreTests {
             id: UUID(), displayName: "Original", email: "original@example.com",
             accountID: "original-id", createdAt: Date(), lastUsedAt: nil
         )
-        try Data(#"{"accountId":"original-id","email":"original@example.com"}"#.utf8)
+        try Data(#"{"tokens":{"account_id":"original-id"}}"#.utf8)
             .write(to: fixture.activeHome.appending(path: "auth.json"))
         try await fixture.store.seedActiveProfile(original)
         let originalAuth = await fixture.store.profileHome(id: original.id).appending(path: "auth.json")
@@ -505,7 +505,7 @@ struct AccountStoreTests {
             accountID: "target-id", createdAt: Date(), lastUsedAt: nil
         )
         let targetHome = try await fixture.store.createProfileDirectory(id: target.id)
-        try Data(#"{"accountId":"target-id","email":"target@example.com"}"#.utf8)
+        try Data(#"{"tokens":{"account_id":"target-id"}}"#.utf8)
             .write(to: targetHome.appending(path: "auth.json"))
         try await fixture.store.addProfile(target)
         return (original, target, originalBytes)
@@ -527,6 +527,7 @@ private struct StoreTestFailingCodex: CodexIdentityReading {
 
 private struct StoreTestMatchingCodex: CodexIdentityReading {
     func readIdentity(profileHome: URL) async throws -> AccountIdentity {
+        if let identity = try CredentialIdentity.read(from: profileHome) { return identity }
         let fields = try JSONSerialization.jsonObject(with: Data(contentsOf: profileHome.appending(path: "auth.json"))) as! [String: String]
         return AccountIdentity(accountID: fields["accountId"], email: fields["email"])
     }

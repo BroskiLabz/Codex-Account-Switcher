@@ -142,7 +142,7 @@ struct AutomaticSwitchTests {
         #expect(!controller.runtimeIdentityConfirmed)
         #expect(!controller.activeIdentityConfirmed)
         #expect(controller.visibleError != nil)
-        #expect(await runtime.calls == ["prepare", "select:b", "select:a", "release"])
+        #expect(await runtime.calls == ["prepare", "select:b", "select:a"])
         controller.refreshWeeklyUsage()
         await controller.waitForWeeklyUsageRefresh()
         #expect(!controller.activeIdentityConfirmed)

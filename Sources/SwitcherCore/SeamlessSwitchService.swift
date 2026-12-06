@@ -49,29 +49,40 @@ public actor SeamlessSwitchService: SwitchServicing {
         guard try await store.syncActiveCredential().activeAccountID == originalID else {
             throw AccountStoreError.activeCredentialMismatch
         }
+        let originalCredential = try await store.activeCredentialSnapshot()
         var mayHaveChanged = false
+        var installedCredential: Data?
         do {
             try await runtime.prepare(profileHome: await store.profileHome(id: originalID))
             try Task.checkCancellation()
+            try await store.assertActiveCredential(originalCredential)
             mayHaveChanged = true
             try await runtime.select(profileHome: await store.profileHome(id: targetID), expectedAccountID: targetAccount)
-            try await store.activateTargetCredential(id: targetID)
+            try Task.checkCancellation()
+            installedCredential = try await store.activateTargetCredential(id: targetID, replacing: originalCredential)
             try await store.commitActiveAccountID(targetID)
         } catch {
             let originalError = error
+            if originalError as? RuntimeSwitchError == .indeterminate {
+                throw RuntimeSwitchError.indeterminate
+            }
             if mayHaveChanged {
                 do {
                     try await runtime.select(profileHome: await store.profileHome(id: originalID), expectedAccountID: originalAccount)
-                    try await store.restoreActiveCredential(id: originalID)
+                    if let installedCredential {
+                        try await store.restoreActiveCredential(id: originalID, replacing: installedCredential)
+                    } else {
+                        try await store.assertActiveCredential(originalCredential)
+                    }
                     try await store.commitActiveAccountID(originalID)
                 } catch {
-                    try? await runtime.release()
                     throw RuntimeSwitchError.indeterminate
                 }
             }
             try? await runtime.release()
             throw originalError
         }
-        try await runtime.release()
+        do { try await runtime.release() }
+        catch { throw RuntimeSwitchError.indeterminate }
     }
 }

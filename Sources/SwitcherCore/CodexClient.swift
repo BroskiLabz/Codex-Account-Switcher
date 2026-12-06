@@ -1151,17 +1151,19 @@ public struct CodexClient: AccountClient {
             ?? account["chatgptAccountId"]?.stringValue
             ?? account["id"]?.stringValue
         let email = account["email"]?.stringValue
-        if accountID == nil, let credential = try CredentialIdentity.read(from: profileHome) {
+        let credential = try CredentialIdentity.read(from: profileHome)
+        if let credential {
             if let email, let credentialEmail = credential.email,
                email.caseInsensitiveCompare(credentialEmail) != .orderedSame {
                 throw CodexClientError.identityUnavailable
             }
-            accountID = credential.accountID
+            if let accountID, accountID != credential.accountID { throw CodexClientError.identityUnavailable }
+            if accountID == nil { accountID = credential.accountID }
         }
         guard accountID != nil || email != nil else {
             throw CodexClientError.identityUnavailable
         }
-        return AccountIdentity(accountID: accountID, email: email)
+        return AccountIdentity(accountID: accountID, email: email ?? credential?.email, userID: credential?.userID)
     }
 
     private func parseWindows(_ value: JSONValue) -> [RateLimitWindow] {
