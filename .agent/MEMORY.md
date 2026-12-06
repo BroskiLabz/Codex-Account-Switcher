@@ -11,3 +11,8 @@
 - 97.1% used -> 2.9% remaining -> rounded 3 -> missed 3% switch.
 - Timing: client 55s; server prepare up to60s/select up to75s; disconnect does not cancel server operation. Participants rediscovered separately each phase.
 - AccountStore parse gaps21-661,690 and CodexClient449-587,784,1254 require direct source reads. Graph generation at audit 2026-12-06T15:13:36Z, project Users-pernavjain-Documents-codex_account_switcher.
+
+# Repair checkpoint
+
+- Integrated code `432f159d97819d5c31ea232580ae6817f306f0969d31bbc226db2ab96013e36d`; all audited local repairs independently reviewed. Full Swift207/22suites, Python38, release3 and final native persisted-chat handoff passed. Release app rebuilt and signature verified. See reports/final-verification.md.
+- Live Desktop/two-account acceptance remains outstanding. No real auth mutation or live restart performed. Repair branch is local and unpushed.

@@ -1,0 +1,78 @@
+{
+  "code_commit": "432f159d97819d5c31ea232580ae6817f306f0969d31bbc226db2ab96013e36d",
+  "branch": "fix/reliable-account-switching",
+  "baseline": "973cf37",
+  "local_acceptance": "PASS",
+  "desktop_live_service_acceptance": "NOT_PERFORMED",
+  "checks": {
+    "swift": {
+      "passed": 207,
+      "suites": 22,
+      "command": "./scripts/run-tests.sh",
+      "skipped_checks": [
+        {
+          "name": "readsFishLoginShellConfiguration",
+          "reason": "fish is not installed"
+        },
+        {
+          "name": "installedCliUsesOnlyAnIsolatedEmptyHome",
+          "reason": "optional installed-CLI check not enabled; bundled native integration executed separately"
+        }
+      ]
+    },
+    "python": {
+      "passed": 38,
+      "command": "/usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_bridge.py'"
+    },
+    "release": {
+      "passed": 3,
+      "command": "node --test scripts/tests/*.test.mjs"
+    },
+    "native": {
+      "result": "PASS",
+      "runtime": "codex-cli 0.174.0-alpha.17",
+      "persistedOpenAIResume": true,
+      "unconnectedReuse": true,
+      "sameTurn": true,
+      "accounts": [
+        "A",
+        "B"
+      ],
+      "toolExecutions": 1,
+      "toolResultPreserved": true,
+      "runtimeRestarted": false,
+      "closedInputShutdown": true,
+      "fileOnlyWorkspaceChangeRejected": true
+    },
+    "package": {
+      "build": "PASS",
+      "signature": "ad-hoc verified --deep --strict",
+      "helper_matches_source": true,
+      "upstream_feed": false,
+      "path": "/Users/pernavjain/Documents/codex_account_switcher/.build/arm64-apple-macosx/release/Codex Automatic Account Switcher.app",
+      "executable_sha256": "8064c2aabe4c928ca7513c941b48a0bdbaefa9336dd60328fe9f356dbdfe6705",
+      "helper_sha256": "326ea1a3291aa2d9b70b46c9043ab52faa3414134acd4dbec36df6aafa6926f7"
+    },
+    "credential_pattern_scan": {
+      "findings": 0,
+      "scope": "tracked files; not a full security certification"
+    },
+    "diff_check": "PASS"
+  },
+  "independent_review": {
+    "core": "ACCEPT by runtime_finish and integration_review",
+    "runtime": "ACCEPT by integration_review after changes",
+    "setup": "independent regressions added and passed in full suite"
+  },
+  "target_limits": [
+    "Two real accounts in Desktop GUI not exercised",
+    "Live-service token rotation and account-bound reasoning/history not verified",
+    "Other tool classes and long concurrent workloads not exhaustively tested",
+    "Windows CNG compile/execution not performed",
+    "Remote GitHub Actions workflow not run"
+  ],
+  "user_credentials_modified": false,
+  "user_desktop_restarted": false,
+  "pushed": false,
+  "status": "LOCAL_VERIFIED_TARGET_PENDING"
+}

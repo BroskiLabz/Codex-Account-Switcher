@@ -4,50 +4,54 @@
   "tasks": [
     {
       "id": "R1",
-      "owner": "bridge_runtime_audit",
-      "state": "running",
+      "owner": "runtime_finish",
+      "state": "merged",
       "priority": 0,
       "depends_on": [],
       "title": "Prove provider-preserving native routing; define handoff contract",
       "gate": "Existing openai chat resumes and makes mock request through bridge; cloud routing preserved; contract reviewed",
-      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-runtime/codex_account_switcher"
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-runtime/codex_account_switcher",
+      "progress": "Native persisted openai resume, A-to-B same-turn handoff, clean shutdown and ordinary unconnected reuse passed; independent replay pending."
     },
     {
       "id": "R2",
-      "owner": "bridge_runtime_audit",
-      "state": "backlog",
+      "owner": "runtime_finish",
+      "state": "merged",
       "priority": 0,
       "depends_on": [
         "R1"
       ],
       "title": "Repair shutdown, lease/deadline/cancellation, participants and refresh identity",
       "gate": "Regression tests for every audited bridge failure plus native existing-chat handoff",
-      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-runtime/codex_account_switcher"
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-runtime/codex_account_switcher",
+      "progress": "Version2 lease, provider-preserving routing, lifecycle, identity/CAS refresh and participant fixes committed/integrated; independent review underway."
     },
     {
       "id": "C1",
-      "owner": "core_accounts_audit",
-      "state": "running",
+      "owner": "core_finish",
+      "state": "merged",
       "priority": 0,
       "depends_on": [],
       "title": "Repair credential synchronization, external-login conflict, unknown rollback state and threshold precision",
       "gate": "Audit fault-injection regressions plus retained Swift tests",
-      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-core/codex_account_switcher"
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-core/codex_account_switcher",
+      "progress": "Credential integrity commit integrated; retained suite and independent review pending."
     },
     {
       "id": "A1",
-      "owner": "app_release_ux_audit",
-      "state": "running",
+      "owner": "integration_review",
+      "state": "merged",
       "priority": 1,
       "depends_on": [],
       "title": "Desktop discovery, professional restart/readiness UI and supported release/test surface",
       "gate": "Launcher state tests, supported JS checks, build and package",
-      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-app/codex_account_switcher"
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-app/codex_account_switcher",
+      "progress": "3acedc7 recovered and integrated; independent review and contract verification underway."
     },
     {
       "id": "I1",
       "owner": "principal",
-      "state": "backlog",
+      "state": "merged",
       "priority": 0,
       "depends_on": [
         "R2",
@@ -59,14 +63,17 @@
     },
     {
       "id": "V1",
-      "owner": "rotating-reviewers",
-      "state": "backlog",
+      "owner": "integration_review",
+      "state": "blocked",
       "priority": 0,
       "depends_on": [
         "I1"
       ],
       "title": "Full regression, native experiments, packaging and target acceptance",
-      "gate": "All local checks pass; executed target status separately recorded; no unsupported success claim"
+      "gate": "All local checks pass; executed target status separately recorded; no unsupported success claim",
+      "progress": "207 Swift,38 Python,3 release checks, final native regression and release package passed. Live Desktop/two-account acceptance needs a deliberate target test that would restart the active application.",
+      "local_gate": "passed",
+      "target_gate": "not_performed"
     }
   ]
 }
