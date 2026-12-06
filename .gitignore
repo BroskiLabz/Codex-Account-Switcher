@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj/
+DerivedData/
+.env
+env.txt
+.venv/
+.secrets/
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+
+.gravitas/
+__pycache__/
+*.pyc
