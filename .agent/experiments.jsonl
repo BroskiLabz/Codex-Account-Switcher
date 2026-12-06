@@ -1,0 +1,2 @@
+{"id":"prior-provider-rename","result":"failed","evidence":"Actual Desktop log rejects openai->switcher-openai on resume","repeat_policy":"Do not retry without preserving provider identity"}
+{"id":"prior-python-version","result":"not_a_fix","evidence":"Shutdown abort observed in 3.9 and 3.14","repeat_policy":"Fix reader lifecycle instead"}

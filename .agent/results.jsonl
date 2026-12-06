@@ -1,0 +1,2 @@
+{"task":"baseline","result":"audited","commit":"973cf37","swift_passed":181,"python_passed":20,"native_mock":"pass_new_chat_only","javascript_passed":9,"javascript_failed":3,"target_acceptance":"failed_launch_and_existing_resume"}
+{"task": "A1-release", "state": "review", "commit": "ebd962c", "worker_report": {"node_passed": 2, "removed": "unsupported upstream-only release/site/Windows surface"}, "independent_verification": "pending"}

@@ -1,0 +1,13 @@
+# Verified baseline
+
+- Baseline main: `973cf3784d735e85368e5947868573d42141dd481c0b953a1f2e440aa7fab817`; clean checkout; origin BroskiLabz/Codex-Account-Switcher. SHA-256 Git objects required by remote.
+- Installed Desktop `/Applications/ChatGPT.app`, bundle `com.openai.codex`, app 26.1201.41126, native engine `0.174.0-alpha.17`. CLI on PATH is a different version; use bundled executable for target experiments.
+- Last audit: 181 Swift tests, 20 Python tests, native new-chat mock handoff pass; JavaScript suite 9 pass / 3 fail due omitted upstream files. Passing suites missed target failures.
+- Actual Desktop log: existing chat resume rejected because provider changed `openai` -> `switcher-openai`.
+- Actual Python crash reports: `_enter_buffered_busy` during `_Py_Finalize`, daemon thread blocked in buffered stdin. Seen with Python 3.9 and 3.14; version change is not the root fix.
+- FORCE_CLI globally disables Desktop websocket routing; local and durable hosts became stdio and cloud history reported unsupported originator filtering.
+- Isolated core probes reproduced newer saved auth overwritten by old global auth, external C login overwritten by B after prepare, and failed rollback leaving engine B while UI confirms A.
+- Isolated bridge probes reproduced same-workspace different-person refresh overwrite and successful select after barrier expiry.
+- 97.1% used -> 2.9% remaining -> rounded 3 -> missed 3% switch.
+- Timing: client 55s; server prepare up to60s/select up to75s; disconnect does not cancel server operation. Participants rediscovered separately each phase.
+- AccountStore parse gaps21-661,690 and CodexClient449-587,784,1254 require direct source reads. Graph generation at audit 2026-12-06T15:13:36Z, project Users-pernavjain-Documents-codex_account_switcher.
