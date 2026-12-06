@@ -1,0 +1,21 @@
+{
+  "accountID": "workspace-A",
+  "userID": "user-A",
+  "protocolVersion": 2,
+  "runtimeID": "runtime-1",
+  "ancestorPIDs": [
+    19,
+    20
+  ],
+  "parentPID": 19,
+  "nativePID": 123,
+  "activeHome": "/private/tmp/switcher-readiness-home",
+  "providerPreserving": true,
+  "identityKnown": true,
+  "initialized": true,
+  "gated": false,
+  "runningTurns": 0,
+  "runtimeVersion": "0.174.0-alpha.17",
+  "canSwitch": true,
+  "rateLimits": null
+}

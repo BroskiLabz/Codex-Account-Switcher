@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bridge-v2.schema.json",
+  "title": "Local account handoff protocol v2",
+  "description": "Control discovery returns status arrays. Prepare captures participants and a deadline. Every subsequent operation carries the exact lease. Complete follows the credential commit; cancel reconciles or reports indeterminate. No credentials cross this boundary.",
+  "type": "object",
+  "required": [
+    "protocolVersion",
+    "methods",
+    "errorCodes"
+  ],
+  "properties": {
+    "protocolVersion": {
+      "const": 2
+    },
+    "methods": {
+      "const": [
+        "status",
+        "prepare",
+        "select",
+        "complete",
+        "cancel"
+      ]
+    },
+    "errorCodes": {
+      "const": [
+        "unavailable",
+        "conflict",
+        "expired",
+        "indeterminate",
+        "identityMismatch"
+      ]
+    }
+  },
+  "$defs": {
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transactionID",
+        "participants",
+        "deadlineUnixMs"
+      ],
+      "properties": {
+        "transactionID": {
+          "type": "string",
+          "minLength": 32
+        },
+        "participants": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": [
+              "runtimeID",
+              "socketPath",
+              "nativePID"
+            ],
+            "properties": {
+              "runtimeID": {
+                "type": "string"
+              },
+              "socketPath": {
+                "type": "string"
+              },
+              "nativePID": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "deadlineUnixMs": {
+          "type": "integer"
+        }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": [
+        "protocolVersion",
+        "runtimeID",
+        "ancestorPIDs",
+        "parentPID",
+        "nativePID",
+        "runtimeVersion",
+        "providerPreserving",
+        "initialized",
+        "canSwitch",
+        "identityKnown",
+        "userID",
+        "accountID",
+        "activeHome"
+      ],
+      "properties": {
+        "protocolVersion": {
+          "const": 2
+        },
+        "runtimeID": {
+          "type": "string"
+        },
+        "ancestorPIDs": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "parentPID": {
+          "type": "integer"
+        },
+        "nativePID": {
+          "type": "integer"
+        },
+        "runtimeVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "providerPreserving": {
+          "const": true
+        },
+        "initialized": {
+          "type": "boolean"
+        },
+        "canSwitch": {
+          "type": "boolean"
+        },
+        "identityKnown": {
+          "type": "boolean"
+        },
+        "accountID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userID": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "activeHome": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "protocolVersion": 2,
+      "methods": [
+        "status",
+        "prepare",
+        "select",
+        "complete",
+        "cancel"
+      ],
+      "errorCodes": [
+        "unavailable",
+        "conflict",
+        "expired",
+        "indeterminate",
+        "identityMismatch"
+      ]
+    }
+  ]
+}

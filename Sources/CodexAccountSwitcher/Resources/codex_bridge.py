@@ -5,6 +5,10 @@ Normal tools and approvals stay in the official Codex process. This helper never
 replays a tool, restarts that process, or puts credentials in logs or arguments.
 """
 import concurrent.futures
+import hashlib
+import contextlib
+import fcntl
+import select
 import base64
 import http.client
 import json
@@ -25,6 +29,9 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
+PROTOCOL_VERSION = 2
+TRANSACTION_SECONDS = 120
+CONTROL_SECONDS = 130
 RETRY_SECONDS = 3
 VERIFIED_RUNTIMES = {'0.174.0-alpha.17'}
 HOP_HEADERS = {'host', 'connection', 'transfer-encoding', 'content-length', 'keep-alive', 'upgrade', 'proxy-authorization', 'proxy-authenticate', 'te', 'trailer'}
@@ -69,11 +76,65 @@ def same_identity(expected, actual_token):
     return bool(expected_user and expected_user == actual_user and actual_auth.get('chatgpt_account_id') == expected['account_id'])
 
 
+class BridgeError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+@contextlib.contextmanager
+def private_lock(path, timeout=5):
+    descriptor = os.open(str(path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(descriptor)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077 or not stat.S_ISREG(info.st_mode):
+            raise BridgeError('unavailable', 'The account lock must be private to the current user.')
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise BridgeError('unavailable', 'Another account writer did not release its lock in time.') from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def token_identity(token):
+    try:
+        value = token.split('.')[1]
+        claims = json.loads(base64.urlsafe_b64decode(value + '=' * (-len(value) % 4)))
+        auth = claims.get('https://api.openai.com/auth') or {}
+        return {'accountID': auth.get('chatgpt_account_id'),
+                'userID': auth.get('chatgpt_user_id') or auth.get('user_id') or claims.get('sub')}
+    except (ValueError, IndexError, AttributeError):
+        return {'accountID': None, 'userID': None}
+
+
+def ancestor_pids():
+    result, current = [], os.getppid()
+    for _ in range(16):
+        if current <= 1 or current in result:
+            break
+        result.append(current)
+        try:
+            current = int(subprocess.check_output(['/bin/ps', '-o', 'ppid=', '-p', str(current)],
+                                                  stderr=subprocess.DEVNULL, timeout=2).strip())
+        except (ValueError, OSError, subprocess.SubprocessError):
+            break
+    return result
+
+
 class Bridge:
     def __init__(self, process=None):
         self.process = process
         self.condition = threading.Condition()
         self.write_lock = threading.Lock()
+        self.operation_lock = threading.Lock()
+        self.mutation_requests = set()
         self.pending = {}
         self.private_prefix = 'switcher-' + secrets.token_hex(16) + '-'
         self.pending_starts = {}
@@ -81,6 +142,7 @@ class Bridge:
         self.held = set()
         self.retry_deadlines = {}
         self.unacknowledged = {}
+        self.rejected_requests = {}
         self.forwarding = 0
         self.queued = []
         self.gated = False
@@ -91,6 +153,14 @@ class Bridge:
         self.latest_limits = None
         self.closed = False
         self.gate_generation = 0
+        self.runtime_id = secrets.token_hex(16)
+        self.lease = None
+        self.indeterminate = False
+        self.mutating = False
+        self.selection_dirty = False
+        self.active_home = str(Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))))
+        self.known_tokens = None
+        self.workers = []
 
     def send(self, message):
         with self.write_lock:
@@ -98,10 +168,16 @@ class Bridge:
             self.process.stdin.flush()
 
     def rpc(self, method, params, timeout=15):
+        if self.lease is not None:
+            timeout = min(timeout, self.lease['deadlineUnixMs'] / 1000 - time.time())
+            if timeout <= 0:
+                raise BridgeError('indeterminate' if (self.mutating or self.selection_dirty) else 'expired', 'The account transaction expired.')
         request_id = self.private_prefix + secrets.token_hex(16)
         reply = queue.Queue(maxsize=1)
         with self.condition:
             self.pending[request_id] = reply
+            if method == 'account/login/start':
+                self.mutation_requests.add(request_id)
         try:
             self.send({'id': request_id, 'method': method, 'params': params})
             message = reply.get(timeout=timeout)
@@ -120,10 +196,6 @@ class Bridge:
             message.setdefault('params', {}).setdefault('capabilities', {})['experimentalApi'] = True
         if message.get('method') == 'initialized':
             self.initialized = True
-        if message.get('method') in ('thread/start', 'thread/resume', 'thread/fork'):
-            params = message.setdefault('params', {})
-            if params.get('modelProvider') in (None, 'openai', 'switcher-openai'):
-                params['modelProvider'] = 'switcher-openai'
         with self.condition:
             if self.gated and message.get('method') == 'turn/start':
                 self.queued.append(message)
@@ -138,6 +210,9 @@ class Bridge:
                 agent = (message.get('result') or {}).get('userAgent', '')
                 match = re.search(r'/([^ ]+)', agent)
                 self.runtime_version = match.group(1) if match else None
+            if 'result' in message or 'error' in message:
+                self.mutation_requests.discard(message.get('id'))
+                self.condition.notify_all()
             reply = self.pending.get(message.get('id'))
             if reply is not None and ('result' in message or 'error' in message):
                 reply.put(message)
@@ -161,18 +236,23 @@ class Bridge:
             elif method == 'error' and params.get('willRetry') and thread in self.retry_deadlines:
                 details = (params.get('error') or {}).get('additionalDetails') or ''
                 if f'Waiting for account handoff ({self.gate_generation})' in details and self.unacknowledged.get(thread, 0):
+                    requests = self.rejected_requests.get(thread, {})
+                    if requests:
+                        requests.pop(next(iter(requests)))
                     self.unacknowledged[thread] -= 1
                     if self.unacknowledged[thread] == 0:
                         self.held.add(thread)
             elif method == 'account/rateLimits/updated':
                 self.latest_limits = params
             self.condition.notify_all()
-        if method == 'account/chatgptAuthTokens/refresh' and self.selected_home:
-            threading.Thread(target=self.refresh, args=(message,), daemon=True).start()
+        if method == 'account/chatgptAuthTokens/refresh':
+            worker = threading.Thread(target=self.refresh, args=(message,))
+            self.workers.append(worker)
+            worker.start()
             return False
         return True
 
-    def admission(self, thread):
+    def admission(self, thread, request_key=None):
         with self.condition:
             if not self.gated:
                 return True
@@ -180,17 +260,21 @@ class Bridge:
             self.held.discard(thread)
             if thread:
                 deadline = time.monotonic() + RETRY_SECONDS
-                if self.unacknowledged.get(thread, 0):
-                    deadline = min(deadline, self.retry_deadlines[thread])
-                self.retry_deadlines[thread] = deadline
-                self.unacknowledged[thread] = self.unacknowledged.get(thread, 0) + 1
+                requests = self.rejected_requests.setdefault(thread, {})
+                requests[request_key or secrets.token_hex(8)] = deadline
+                self.retry_deadlines[thread] = min(requests.values())
+                self.unacknowledged[thread] = len(requests)
             self.condition.notify_all()
             return False
 
     def wait_boundary(self, timeout=45):
         deadline = time.monotonic() + timeout
+        if self.lease is not None:
+            deadline = min(deadline, time.monotonic() + self.lease['deadlineUnixMs'] / 1000 - time.time())
         with self.condition:
             while True:
+                if self.lease is not None:
+                    self.check_lease(self.lease)
                 ready = not self.pending_starts and not self.forwarding and self.turns <= self.held
                 # shortcut: relies on verified Retry-After timing; use an engine pause API before widening runtime support.
                 window = all(self.retry_deadlines.get(t, 0) - time.monotonic() > 1 for t in self.turns)
@@ -210,6 +294,7 @@ class Bridge:
             self.held.clear()
             self.retry_deadlines.clear()
             self.unacknowledged.clear()
+            self.rejected_requests.clear()
             queued, self.queued = self.queued, []
             self.condition.notify_all()
         for message in queued:
@@ -219,115 +304,201 @@ class Bridge:
         with self.condition:
             if generation != self.gate_generation:
                 return
-            self.release()
+            if self.mutating or self.selection_dirty:
+                self.indeterminate = True
+                self.condition.notify_all()
+            else:
+                self.release()
+
+    def check_lease(self, lease):
+        expected = next((p for p in (lease or {}).get('participants', []) if p.get('runtimeID') == self.runtime_id), None)
+        if expected is None or expected.get('nativePID') != self.process.pid:
+            raise BridgeError('conflict', 'The native transaction participant changed.')
+        if not self.gated or self.lease != lease:
+            raise BridgeError('indeterminate' if (self.mutating or self.selection_dirty) else 'expired', 'The account transaction is no longer active.')
+        if time.time() * 1000 >= lease['deadlineUnixMs'] or self.indeterminate:
+            if self.mutating or self.selection_dirty:
+                self.indeterminate = True
+            raise BridgeError('indeterminate' if (self.mutating or self.selection_dirty) else 'expired', 'The account transaction expired.')
+
+    def status(self):
+        identity = {'accountID': None, 'userID': None}
+        confirmed = False
+        if self.initialized and not self.indeterminate and not self.mutating:
+            try:
+                expected = credential(self.active_home)
+                actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False}, timeout=2)
+                token = actual.get('authToken') or ''
+                confirmed = same_identity(expected, token)
+                if confirmed:
+                    self.known_tokens = expected
+                    identity = token_identity(token)
+                    identity['accountID'] = expected['account_id']
+            except (OSError, RuntimeError, ValueError):
+                pass
+        return dict(identity, protocolVersion=PROTOCOL_VERSION, runtimeID=self.runtime_id,
+                    ancestorPIDs=ancestor_pids(), parentPID=os.getppid(), nativePID=self.process.pid,
+                    activeHome=str(Path(self.active_home).resolve()), providerPreserving=True,
+                    identityKnown=confirmed, initialized=self.initialized, gated=self.gated,
+                    runningTurns=len(self.turns), runtimeVersion=self.runtime_version,
+                    canSwitch=self.runtime_version in VERIFIED_RUNTIMES and confirmed,
+                    rateLimits=self.latest_limits)
 
     def control(self, request):
         method = request.get('method')
         params = request.get('params') or {}
         if method == 'status':
-            return {'initialized': self.initialized, 'pid': self.process.pid, 'gated': self.gated, 'runningTurns': len(self.turns),
-                    'runtimeVersion': self.runtime_version, 'canSwitch': self.runtime_version in VERIFIED_RUNTIMES, 'rateLimits': self.latest_limits}
+            return self.status()
         if not self.initialized:
-            raise RuntimeError('Codex has not completed initialization.')
+            raise BridgeError('unavailable', 'Codex has not completed initialization.')
+        lease = params.get('lease')
         if method == 'prepare':
             if self.runtime_version not in VERIFIED_RUNTIMES:
-                raise RuntimeError('Live handoff has not been verified for this Codex runtime version.')
+                raise BridgeError('unavailable', 'Live handoff has not been verified for this Codex runtime version.')
+            if not isinstance(lease, dict) or self.runtime_id not in [p['runtimeID'] for p in lease.get('participants', [])]:
+                raise BridgeError('conflict', 'This runtime is not a transaction participant.')
             with self.condition:
-                if self.gated:
-                    raise RuntimeError('Another account switch is already in progress.')
+                if self.gated or self.indeterminate:
+                    raise BridgeError('indeterminate' if self.indeterminate else 'conflict', 'Another account operation needs confirmation.')
+                self.lease = lease
                 self.gated = True
                 self.gate_generation += 1
                 generation = self.gate_generation
-            watchdog = threading.Timer(90, self.expire_gate, args=(generation,))
+            watchdog = threading.Timer(max(0, lease['deadlineUnixMs'] / 1000 - time.time()), self.expire_gate, args=(generation,))
             watchdog.daemon = True
             watchdog.start()
             try:
                 self.wait_boundary()
-                if params.get('profileHome'):
-                    expected = credential(params['profileHome'])
-                    actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False})
-                    if not same_identity(expected, actual.get('authToken') or ''):
-                        raise RuntimeError('The connected runtime has a different or newer sign-in. Refresh accounts and retry.')
+                expected = credential(params['profileHome'])
+                actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False})
+                self.check_lease(lease)
+                if not same_identity(expected, actual.get('authToken') or ''):
+                    raise BridgeError('identityMismatch', 'The connected runtime has a different sign-in. Refresh accounts and retry.')
+                self.known_tokens = expected
             except Exception:
-                self.release()
+                if not self.mutating:
+                    self.release()
                 raise
-            return {}
+            return {'runtimeID': self.runtime_id}
         if method == 'select':
-            if not self.gated:
-                raise RuntimeError('The request barrier is not active.')
+            self.check_lease(lease)
             home = params['profileHome']
             tokens = credential(home)
             self.wait_boundary()
-            self.rpc('account/login/start', {'type': 'chatgptAuthTokens', 'accessToken': tokens['access_token'], 'chatgptAccountId': tokens['account_id']})
-            actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False})
-            if not secrets.compare_digest(actual.get('authToken') or '', tokens['access_token']):
-                raise RuntimeError('The running Codex process did not confirm the selected account.')
-            self.selected_home = home
-            return {'accountID': tokens['account_id']}
-        if method == 'release':
-            self.release()
-            return {}
-        raise RuntimeError('Unknown bridge operation.')
+            self.check_lease(lease)
+            self.mutating = True
+            self.selection_dirty = True
+            try:
+                self.rpc('account/login/start', {'type': 'chatgptAuthTokens', 'accessToken': tokens['access_token'], 'chatgptAccountId': tokens['account_id']})
+                self.check_lease(lease)
+                actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False})
+                self.check_lease(lease)
+                if not secrets.compare_digest(actual.get('authToken') or '', tokens['access_token']):
+                    raise BridgeError('indeterminate', 'The running Codex process did not confirm the selected account.')
+                self.selected_home, self.known_tokens = home, tokens
+                return {'runtimeID': self.runtime_id, 'accountID': tokens['account_id']}
+            except Exception:
+                self.indeterminate = True
+                raise BridgeError('indeterminate', 'The running account could not be confirmed.') from None
+            finally:
+                self.mutating = False
+        if method in ('complete', 'cancel'):
+            if self.lease != lease:
+                raise BridgeError('conflict', 'The transaction participant identity changed.')
+            # Complete is allowed only while the lease is live. Cancellation reconciles after expiry too.
+            if method == 'complete':
+                self.check_lease(lease)
+            home = params.get('activeHome', self.active_home)
+            expected = credential(home)
+            with self.condition:
+                if self.mutation_requests:
+                    raise BridgeError('indeterminate', 'An account operation is still awaiting native confirmation.')
+            saved_lease = self.lease
+            if method == 'cancel':
+                self.lease = None
+            try:
+                actual = self.rpc('getAuthStatus', {'includeToken': True, 'refreshToken': False})
+                if method == 'complete':
+                    self.check_lease(lease)
+                if not same_identity(expected, actual.get('authToken') or ''):
+                    raise BridgeError('indeterminate', 'The running and saved account differ. Reconnect Codex before continuing.')
+                self.active_home, self.selected_home, self.known_tokens = home, home, expected
+                self.indeterminate = False
+                self.selection_dirty = False
+                self.release()
+                self.lease = None
+                return {'runtimeID': self.runtime_id, 'accountID': expected['account_id']}
+            except Exception:
+                self.lease = saved_lease
+                self.indeterminate = True
+                raise BridgeError('indeterminate', 'The running and saved account could not be reconciled.') from None
+        raise BridgeError('conflict', 'Unknown bridge operation.')
 
     def refresh(self, message):
+        import tempfile
         try:
-            profile_home = self.selected_home
-            active_file = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'auth.json'
-            try:
-                active_before = active_file.read_bytes()
-            except OSError:
-                active_before = None
-            real = os.environ['CODEX_SWITCHER_REAL_CLI']
-            environment = dict(os.environ, CODEX_HOME=profile_home, CODEX_CLI_PATH=real)
-            # The isolated CLI owns refresh-token rotation, using its native locking.
-            requests = [
-                {'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'switcher_refresh', 'version': '0.1'}}},
-                {'method': 'initialized'},
-                {'id': 2, 'method': 'account/read', 'params': {'refreshToken': True}},
-            ]
-            with subprocess.Popen([real, 'app-server', '-c', 'cli_auth_credentials_store="file"', '-c', 'features.apps=false', '-c', 'features.plugins=false'], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
-                for request in requests:
-                    child.stdin.write(json.dumps(request).encode() + b'\n')
-                child.stdin.flush()
-                timer = threading.Timer(7, child.terminate)
-                timer.start()
-                try:
-                    for line in child.stdout:
-                        response = json.loads(line)
-                        if response.get('id') == 2:
-                            if 'error' in response:
-                                raise RuntimeError('Account sign-in needs renewal.')
-                            break
-                    else:
-                        raise RuntimeError('Account renewal timed out.')
-                finally:
-                    timer.cancel()
-                    child.terminate()
+            with self.condition:
+                while self.gated and not self.closed:
+                    self.condition.wait(0.1)
+                if self.closed or self.indeterminate or self.known_tokens is None:
+                    raise RuntimeError('The running account needs confirmation.')
+            home = Path(self.active_home)
+            with private_lock(home / '.switcher-auth.lock'), private_lock(home / 'auth.lock'), private_lock(home / 'auth.json.lock'):
+                before = (home / 'auth.json').read_bytes()
+                current = credential(home)
+                if not same_identity(self.known_tokens, current['access_token']):
+                    raise RuntimeError('The active sign-in changed.')
+            # Refresh a snapshot; the native refresh process must never overwrite a newer external login.
+            with tempfile.TemporaryDirectory(prefix='switcher-renewal-') as temporary_home:
+                copy = Path(temporary_home) / 'auth.json'
+                copy.write_bytes(before)
+                copy.chmod(0o600)
+                real = os.environ['CODEX_SWITCHER_REAL_CLI']
+                environment = dict(os.environ, CODEX_HOME=temporary_home, CODEX_CLI_PATH=real)
+                requests = [
+                    {'id': 1, 'method': 'initialize', 'params': {'clientInfo': {'name': 'switcher_refresh', 'version': '0.2'}}},
+                    {'method': 'initialized'},
+                    {'id': 2, 'method': 'account/read', 'params': {'refreshToken': True}},
+                ]
+                with subprocess.Popen([real, 'app-server', '-c', 'cli_auth_credentials_store="file"', '-c', 'features.apps=false', '-c', 'features.plugins=false'], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+                    for request in requests:
+                        child.stdin.write(json.dumps(request).encode() + b'\n')
+                    child.stdin.flush()
+                    timer = threading.Timer(15, child.terminate)
+                    timer.start()
                     try:
-                        child.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        child.kill()
-                        child.wait()
-            if self.selected_home != profile_home:
-                raise RuntimeError('The account changed during renewal.')
-            tokens = credential(profile_home)
-            if active_before is not None:
-                active_tokens = json.loads(active_before).get('tokens') or {}
-                if active_tokens.get('account_id') == tokens['account_id'] and active_file.read_bytes() == active_before:
-                    import tempfile
-                    descriptor, temporary = tempfile.mkstemp(prefix='.switcher-refresh-', dir=active_file.parent)
-                    try:
-                        with os.fdopen(descriptor, 'wb') as output:
-                            output.write((Path(profile_home) / 'auth.json').read_bytes())
-                            output.flush()
-                            os.fsync(output.fileno())
-                        os.replace(temporary, active_file)
+                        for line in child.stdout:
+                            response = json.loads(line)
+                            if response.get('id') == 2:
+                                if 'error' in response:
+                                    raise RuntimeError('Account sign-in needs renewal.')
+                                break
+                        else:
+                            raise RuntimeError('Account renewal timed out.')
                     finally:
-                        if os.path.exists(temporary):
-                            os.unlink(temporary)
-            self.send({'id': message['id'], 'result': {'accessToken': tokens['access_token'], 'chatgptAccountId': tokens['account_id']}})
+                        timer.cancel()
+                        child.terminate()
+                        try:
+                            child.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            child.kill()
+                            child.wait()
+                tokens = credential(temporary_home)
+                with self.operation_lock, private_lock(home / '.switcher-auth.lock'), private_lock(home / 'auth.lock'), private_lock(home / 'auth.json.lock'):
+                    if self.closed or self.gated or self.indeterminate or str(home) != self.active_home or not same_identity(current, tokens['access_token']):
+                        raise RuntimeError('The renewed account identity changed.')
+                    if (home / 'auth.json').read_bytes() != before:
+                        raise RuntimeError('The active sign-in changed during renewal.')
+                    # Both cooperating writers and native auth storage are locked through the CAS.
+                    write_private_json(home / 'auth.json', json.loads(copy.read_text()))
+                    self.known_tokens = tokens
+                    self.send({'id': message['id'], 'result': {'accessToken': tokens['access_token'], 'chatgptAccountId': tokens['account_id']}})
         except Exception:
-            self.send({'id': message['id'], 'error': {'code': -32000, 'message': 'Account sign-in could not be renewed. Sign in to this profile again.'}})
+            if not self.closed:
+                try:
+                    self.send({'id': message['id'], 'error': {'code': -32000, 'message': 'Account sign-in could not be renewed. Reconnect this account before continuing.'}})
+                except OSError:
+                    pass
 
 
 def proxy_handler(bridge, upstream):
@@ -349,6 +520,10 @@ def proxy_handler(bridge, upstream):
             self.forward()
 
         def forward(self):
+            # Native WebSocket requests include Origin; 426 selects its supported HTTP fallback.
+            if self.headers.get('Upgrade', '').lower() == 'websocket':
+                self.send_error(426, 'Use HTTPS streaming')
+                return
             if self.headers.get('Origin') or not self.headers.get('Authorization'):
                 self.send_error(403)
                 return
@@ -357,9 +532,6 @@ def proxy_handler(bridge, upstream):
                 part in ('.', '..') for part in urllib.parse.unquote(path.path).split('/')
             ):
                 self.send_error(404)
-                return
-            if self.headers.get('Upgrade', '').lower() == 'websocket':
-                self.send_error(426, 'Use HTTPS streaming')
                 return
             try:
                 length = int(self.headers.get('Content-Length', '0'))
@@ -372,7 +544,11 @@ def proxy_handler(bridge, upstream):
                 return
             body = self.rfile.read(length) if length else None
             thread = self.headers.get('thread-id') or self.headers.get('session-id')
-            if self.command == 'POST' and path.path in ('/responses', '/responses/compact') and not bridge.admission(thread):
+            with bridge.condition:
+                admitted = not (self.command == 'POST' and path.path in ('/responses', '/responses/compact')) or bridge.admission(thread, hashlib.sha256(body or b'').hexdigest())
+                if admitted:
+                    bridge.forwarding += 1
+            if not admitted:
                 data = json.dumps({'error': {'type': 'server_error', 'message': f'Waiting for account handoff ({bridge.gate_generation})'}}).encode()
                 self.send_response(503)
                 self.send_header('Content-Type', 'application/json')
@@ -382,8 +558,6 @@ def proxy_handler(bridge, upstream):
                 self.wfile.write(data)
                 return
             response = None
-            with bridge.condition:
-                bridge.forwarding += 1
             try:
                 headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
                 request = urllib.request.Request(upstream.rstrip('/') + self.path, data=body, headers=headers, method=self.command)
@@ -418,33 +592,109 @@ def proxy_handler(bridge, upstream):
     return Proxy
 
 
-def control_all(request):
-    paths = sorted(bridge_directory().glob('*.sock'))
-    live = []
-    for path in paths:
-        if path.stem.isdigit():
-            try:
+def write_private_json(path, value):
+    import tempfile
+    descriptor, temporary = tempfile.mkstemp(prefix='.switcher-', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'w') as output:
+            json.dump(value, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def call_runtime(path, request, timeout=CONTROL_SECONDS):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(timeout)
+        client.connect(str(path))
+        client.sendall(json.dumps(request).encode() + b'\n')
+        with client.makefile('rb') as stream:
+            result = json.loads(stream.readline(1024 * 1024))
+        if 'error' in result:
+            error = result['error']
+            raise BridgeError(error.get('code', 'indeterminate'), error.get('message', 'The runtime operation failed.'))
+        return result['result']
+
+
+def runtime_paths():
+    paths = []
+    for path in sorted(bridge_directory().glob('*.sock')):
+        try:
+            if path.stem.isdigit():
                 os.kill(int(path.stem), 0)
-            except ProcessLookupError:
+            paths.append(path)
+        except ProcessLookupError:
+            path.unlink(missing_ok=True)
+    return paths
+
+
+def control_all(request):
+    method = request.get('method')
+    params = request.get('params') or {}
+    directory = bridge_directory()
+    if method == 'status':
+        results = []
+        for path in runtime_paths():
+            try:
+                results.append(call_runtime(path, request, timeout=3))
+            except (ConnectionRefusedError, FileNotFoundError):
                 path.unlink(missing_ok=True)
-                continue
-        live.append(path)
-    paths = live
-    if not paths:
-        raise RuntimeError('No connected Codex runtime. Launch Codex through the switcher once.')
-    def call(path):
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(55)
-            client.connect(str(path))
-            client.sendall(json.dumps(request).encode() + b'\n')
-            with client.makefile('rb') as stream:
-                result = json.loads(stream.readline(1024 * 1024))
-            if 'error' in result:
-                raise RuntimeError(result['error'])
-            return result['result']
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(paths)) as executor:
-        results = list(executor.map(call, paths))
-    return results
+        return results
+    manifest = directory / 'transaction.json'
+    with private_lock(directory / 'transaction.lock', timeout=CONTROL_SECONDS):
+        if method == 'prepare':
+            if manifest.exists():
+                raise BridgeError('conflict', 'A previous account transaction needs reconciliation.')
+            statuses = [(path, call_runtime(path, {'method': 'status'})) for path in runtime_paths()]
+            if not statuses:
+                raise BridgeError('unavailable', 'No connected Codex runtime. Connect Codex from Settings.')
+            if not all(status['canSwitch'] for _, status in statuses):
+                raise BridgeError('unavailable', 'A connected runtime needs account confirmation.')
+            lease = {'transactionID': params.get('transactionID') or secrets.token_hex(16),
+                     'participants': [{'runtimeID': status['runtimeID'], 'socketPath': str(path), 'nativePID': status['nativePID']} for path, status in statuses],
+                     'deadlineUnixMs': int((time.time() + TRANSACTION_SECONDS) * 1000)}
+            write_private_json(manifest, dict(lease, phase='preparing'))
+        else:
+            lease = params.get('lease')
+            if manifest.exists() and method == 'cancel' and lease is None:
+                recorded = json.loads(manifest.read_text())
+                if params.get('transactionID') == recorded.get('transactionID'):
+                    lease = {key: recorded[key] for key in ('transactionID', 'participants', 'deadlineUnixMs')}
+            if method == 'cancel' and not manifest.exists():
+                return []
+            if not manifest.exists() or not isinstance(lease, dict):
+                raise BridgeError('indeterminate', 'The account transaction is unavailable.')
+            recorded = json.loads(manifest.read_text())
+            if any(recorded.get(key) != lease.get(key) for key in ('transactionID', 'participants', 'deadlineUnixMs')):
+                raise BridgeError('conflict', 'The account transaction identity changed.')
+            if method not in ('select', 'complete', 'cancel'):
+                raise BridgeError('conflict', 'Unknown account transaction operation.')
+            write_private_json(manifest, dict(lease, phase=method))
+        forwarded = {'method': method, 'params': dict(params, lease=lease)}
+        def call(participant):
+            result = call_runtime(participant['socketPath'], forwarded)
+            if result.get('runtimeID') != participant['runtimeID']:
+                raise BridgeError('indeterminate', 'A connected runtime was replaced during the transaction.')
+            return result
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(lease['participants'])) as executor:
+                results = list(executor.map(call, lease['participants']))
+        except Exception as error:
+            if method == 'prepare':
+                for participant in lease['participants']:
+                    try:
+                        call_runtime(participant['socketPath'], {'method': 'cancel', 'params': dict(params, lease=lease)}, timeout=20)
+                    except Exception:
+                        pass
+                manifest.unlink(missing_ok=True)
+            code = error.code if isinstance(error, BridgeError) else 'indeterminate'
+            raise BridgeError(code, str(error) if isinstance(error, BridgeError) else 'A transaction participant disconnected. The running account needs confirmation.') from None
+        if method in ('complete', 'cancel'):
+            manifest.unlink(missing_ok=True)
+        return lease if method == 'prepare' else results
 
 
 def run_bridge(real, arguments, upstream='https://chatgpt.com/backend-api/codex'):
@@ -454,56 +704,107 @@ def run_bridge(real, arguments, upstream='https://chatgpt.com/backend-api/codex'
     http.daemon_threads = True
     threading.Thread(target=http.serve_forever, daemon=True).start()
     overrides = {
-        'model_provider': 'switcher-openai',
-        'model_providers.switcher-openai.name': 'OpenAI',
-        'model_providers.switcher-openai.base_url': f'http://127.0.0.1:{http.server_port}',
-        'model_providers.switcher-openai.wire_api': 'responses',
-        'model_providers.switcher-openai.requires_openai_auth': True,
-        'model_providers.switcher-openai.supports_websockets': False,
-        'model_providers.switcher-openai.request_max_retries': 0,
-        'model_providers.switcher-openai.stream_max_retries': 100,
+        'openai_base_url': f'http://127.0.0.1:{http.server_port}',
     }
     child_args = list(arguments)
     for key, value in overrides.items():
         child_args += ['-c', key + '=' + json.dumps(value)]
     environment = dict(os.environ, CODEX_CLI_PATH=real)
-    bridge.process = subprocess.Popen([real] + child_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=environment)
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, lambda *_: bridge.process.terminate() if bridge.process.poll() is None else None)
     socket_path = bridge_directory() / (str(os.getpid()) + '.sock')
-
     class Control(socketserver.StreamRequestHandler):
         def handle(self):
             try:
                 request = json.loads(self.rfile.readline(65536))
-                response = {'result': bridge.control(request)}
+                with bridge.operation_lock:
+                    response = {'result': bridge.control(request)}
             except Exception as error:
                 # Protocol errors describe operations, never raw server/token responses.
-                response = {'error': str(error) if isinstance(error, RuntimeError) else 'The bridge operation failed.'}
-            self.wfile.write(json.dumps(response).encode() + b'\n')
+                response = {'error': {'code': error.code if isinstance(error, BridgeError) else 'indeterminate', 'message': str(error) if isinstance(error, RuntimeError) else 'The bridge operation failed.'}}
+            try:
+                self.wfile.write(json.dumps(response).encode() + b'\n')
+            except OSError:
+                pass
 
     class Server(socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
-    control = Server(str(socket_path), Control)
-    os.chmod(socket_path, 0o600)
-    threading.Thread(target=control.serve_forever, daemon=True).start()
+    # Register before prepare snapshots participants; new engines wait until credential commit.
+    while True:
+        startup_lock = private_lock(bridge_directory() / 'transaction.lock', timeout=CONTROL_SECONDS)
+        startup_lock.__enter__()
+        manifest = bridge_directory() / 'transaction.json'
+        if not manifest.exists():
+            break
+        recorded = json.loads(manifest.read_text())
+        alive = False
+        for participant in recorded['participants']:
+            try:
+                os.kill(participant['nativePID'], 0)
+                alive = True
+            except ProcessLookupError:
+                pass
+        if not alive:
+            # A full reconnect can recover an abandoned lease once every old engine has exited.
+            manifest.unlink()
+            break
+        startup_lock.__exit__(None, None, None)
+        if time.time() * 1000 >= recorded['deadlineUnixMs']:
+            http.shutdown()
+            http.server_close()
+            raise BridgeError('indeterminate', 'A previous account switch needs reconciliation before connecting Codex.')
+        time.sleep(0.1)
+    try:
+        bridge.process = subprocess.Popen([real] + child_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=environment)
+        control = Server(str(socket_path), Control)
+        os.chmod(socket_path, 0o600)
+        threading.Thread(target=control.serve_forever, daemon=True).start()
+    except BaseException:
+        if bridge.process is not None:
+            bridge.process.terminate()
+            bridge.process.wait(timeout=5)
+        http.shutdown()
+        http.server_close()
+        raise
+    finally:
+        startup_lock.__exit__(None, None, None)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: bridge.process.terminate() if bridge.process.poll() is None else None)
+    stopped = threading.Event()
+    wake_read, wake_write = os.pipe()
 
     def desktop_input():
+        buffered = b''
         try:
-            for line in sys.stdin.buffer:
-                try:
-                    message = json.loads(line)
-                    if not isinstance(message, dict):
-                        raise ValueError('Not a JSON-RPC object')
-                except ValueError:
-                    with bridge.write_lock:
-                        bridge.process.stdin.write(line)
-                        bridge.process.stdin.flush()
-                    continue
-                bridge.from_desktop(message)
+            while not stopped.is_set():
+                ready, _, _ = select.select([sys.stdin.fileno(), wake_read], [], [])
+                if wake_read in ready:
+                    break
+                chunk = os.read(sys.stdin.fileno(), 65536)
+                if not chunk:
+                    break
+                buffered += chunk
+                while b'\n' in buffered:
+                    line, buffered = buffered.split(b'\n', 1)
+                    line += b'\n'
+                    try:
+                        message = json.loads(line)
+                        if not isinstance(message, dict):
+                            raise ValueError('Not a JSON-RPC object')
+                    except ValueError:
+                        with bridge.write_lock:
+                            bridge.process.stdin.write(line)
+                            bridge.process.stdin.flush()
+                        continue
+                    bridge.from_desktop(message)
+        except (OSError, ValueError, AttributeError, TypeError):
+            if bridge.process.poll() is None:
+                bridge.process.terminate()
         finally:
-            bridge.process.stdin.close()
-    threading.Thread(target=desktop_input, daemon=True).start()
+            try:
+                bridge.process.stdin.close()
+            except OSError:
+                pass
+    input_thread = threading.Thread(target=desktop_input)
+    input_thread.start()
     try:
         for line in bridge.process.stdout:
             try:
@@ -519,10 +820,23 @@ def run_bridge(real, arguments, upstream='https://chatgpt.com/backend-api/codex'
         with bridge.condition:
             bridge.closed = True
             bridge.condition.notify_all()
+        stopped.set()
+        os.write(wake_write, b'x')
+        input_thread.join(timeout=5)
+        os.close(wake_read)
+        os.close(wake_write)
+        for reply in list(bridge.pending.values()):
+            try:
+                reply.put_nowait({'error': {'message': 'The runtime exited.'}})
+            except queue.Full:
+                pass
+        for worker in bridge.workers:
+            worker.join(timeout=20)
         control.shutdown()
         control.server_close()
         socket_path.unlink(missing_ok=True)
         http.shutdown()
+        http.server_close()
         if bridge.process.poll() is None:
             bridge.process.terminate()
             bridge.process.wait(timeout=5)
@@ -533,7 +847,7 @@ def main():
         try:
             result = {'result': control_all(json.load(sys.stdin))}
         except Exception as error:
-            result = {'error': str(error) if isinstance(error, RuntimeError) else 'The connected runtime is unavailable.'}
+            result = {'error': {'code': error.code if isinstance(error, BridgeError) else 'indeterminate', 'message': str(error) if isinstance(error, RuntimeError) else 'The connected runtime is unavailable.'}}
         print(json.dumps(result))
         return 0
     real = os.environ.get('CODEX_SWITCHER_REAL_CLI')
