@@ -4,7 +4,6 @@ import SwiftUI
 
 struct MenuBarPopover: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var updater: AppUpdater
     @ViewState private var page: PopoverPage = .accounts
     @ViewState private var accountListMaxHeight = Self.accountListMaxHeight(on: NSScreen.main)
 
@@ -28,9 +27,8 @@ struct MenuBarPopover: View {
                     ManageAccountsView(model: model) {
                         page = .accounts
                     }
-                    .disabled(updater.isInstalling)
                 case .settings:
-                    SettingsView(model: model, updater: updater) {
+                    SettingsView(model: model) {
                         page = .accounts
                     }
                 case let .confirmSwitch(account):
@@ -45,7 +43,6 @@ struct MenuBarPopover: View {
                             Task { await model.switchAccount(to: account.id) }
                         }
                     )
-                    .disabled(updater.isInstalling)
                 }
             }
         }
@@ -73,7 +70,7 @@ struct MenuBarPopover: View {
                         page = .manageAccounts
                     }
                     .fixedSize()
-                    .disabled(model.isMutating || updater.isInstalling)
+                    .disabled(model.isMutating)
                 }
                 .font(.caption)
                 .foregroundStyle(.orange)
@@ -100,24 +97,6 @@ struct MenuBarPopover: View {
                 }
             }
 
-            if let version = updater.availableVersion {
-                Divider()
-                HStack(spacing: 8) {
-                    Circle().fill(.blue).frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    Text(model.format("update_available", version))
-                        .font(.system(size: 11.5, weight: .medium))
-                    Spacer(minLength: 4)
-                    Button(model.text(updater.isInstalling ? "update_installing" : "update_action")) {
-                        updater.checkForUpdates()
-                    }
-                    .buttonStyle(.link)
-                    .disabled(model.isMutating || model.isAddingAccount)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-
             Divider()
             HStack(spacing: 2) {
                 FooterAction(
@@ -126,7 +105,7 @@ struct MenuBarPopover: View {
                 ) {
                     page = .manageAccounts
                 }
-                .disabled(model.isMutating || updater.isInstalling)
+                .disabled(model.isMutating)
 
                 FooterAction(
                     title: model.text("settings"),
@@ -176,7 +155,7 @@ struct MenuBarPopover: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isMutating || updater.isInstalling)
+                .disabled(model.isMutating || !model.runtimeIdentityConfirmed || model.connectionState.isConnecting)
             }
         }
         .padding(8)
@@ -213,7 +192,7 @@ private struct SwitchConfirmationPage: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
-                Text("Connected Codex tasks will wait between model requests while the account changes, then continue automatically. Codex stays open.")
+                Text("Codex will wait between requests while the account changes. The connected local task then continues without restarting Codex.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

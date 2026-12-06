@@ -1,51 +1,43 @@
 # Codex Automatic Account Switcher
 
-Experimental macOS account manager with automatic switching below a remaining-quota threshold. Account storage, browser sign-in, and weekly/5-hour usage tracking are extracted from [liuzhao1225/codex-account-switcher](https://github.com/liuzhao1225/codex-account-switcher); see [UPSTREAM.md](UPSTREAM.md) and [LICENSE](LICENSE).
+Experimental macOS account manager that switches below a remaining-quota threshold. Account storage, browser sign-in, and usage tracking are derived from [liuzhao1225/codex-account-switcher](https://github.com/liuzhao1225/codex-account-switcher); attribution and the preserved MIT notice are in [UPSTREAM.md](UPSTREAM.md) and [LICENSE](LICENSE).
 
-## Behavior
+## Build and run
 
-- Threshold defaults to **3% remaining**, configurable from 1–99% in Settings. Exactly 3% does not trigger a switch.
-- Checks both reported quota windows using fresh readings every 30 seconds. Cached or failed readings cannot select a replacement account.
-- Selects the saved account with the highest remaining quota across its reported windows; ties follow the user's account ordering.
-- Lets existing model requests finish, holds new requests using native retry notifications, and updates the connected engine through `account/login/start` with externally managed ChatGPT credentials.
-- Verifies the running engine's token before committing the saved selection, then releases requests. The engine retains chat/turn IDs, history, and completed tool results.
-- A preparation timeout releases the barrier without switching. A failed selection attempts to restore the original account before releasing requests. A 90-second watchdog releases an abandoned barrier.
-
-Automatic switching starts **off** until a compatible runtime is connected. The macOS app never invokes the upstream close/reopen switch service.
-
-## Build and connect
-
-Requires macOS 14+, Swift 6.2+ for building, `/usr/bin/python3` (3.9+), and an installed Codex Desktop/ChatGPT desktop app with its bundled Codex executable.
+Requires macOS 14+, Swift 6.2+, `/usr/bin/python3` 3.9 or later, and an installed Codex Desktop with its bundled engine. Live handoff is restricted to the tested engine `0.174.0-alpha.17`; a different version fails setup before Desktop is restarted.
 
 ```sh
 ./scripts/package-local-app.sh
+open ".build/$(uname -m)-apple-macosx/release/Codex Automatic Account Switcher.app"
 ```
 
-Open the resulting `.build/arm64-apple-macosx/release/Codex Automatic Account Switcher.app`.
+The app appears in the menu bar. Local builds are ad-hoc signed, without an automatic update feed. They are not notarized public releases.
 
-1. Quit the original account switcher so only one application manages the shared active credential.
-2. Register the current account and add other accounts using the inherited browser sign-in flow.
-3. For the initial connection only, finish existing work and quit Desktop yourself. In this app's Settings, choose **Launch connected Codex**. The launcher uses `CODEX_CLI_PATH` to place the bridge on Desktop's own stdio connection; it does not attach to an unrelated daemon.
-4. Enable **Automatically switch accounts** and choose the threshold.
+## First connection
 
-Subsequent switches use the running engine. Already-running Desktop instances cannot acquire this bridge retroactively; the app refuses to close them automatically. The launcher selection must be used again after fully quitting Desktop.
+1. Quit any other account switcher. In **Manage**, register the current account and add another account using browser sign-in.
+2. In **Settings**, enable **Automatically switch accounts** or choose **Set up automatic switching…**. Setup validates the installed application, engine, and the Python interpreter used by the connection helper.
+3. If Codex is running, a native **Restart Codex** / **Later** prompt appears. Finish active tasks before approving. The app requests a normal quit and waits; it never force-quits Desktop. Choosing **Later** preserves the preference while automatic switching remains paused.
+4. Wait for **Connected**. This requires a supported, initialized local runtime belonging to the launched Desktop process, the same credential home, and the same person/workspace as the registered account. Opening an application alone does not mark the connection ready.
 
-Profiles live separately from the reference app under `~/Library/Application Support/Codex Automatic Account Switcher/`, with private file permissions. Successful selection updates the shared active `CODEX_HOME/auth.json`. No global model-provider configuration is rewritten. The upstream update feed and reset-consumption controls are not enabled in this fork's UI.
+Choose **Choose Codex…** if automatic discovery cannot find a renamed or custom installation. If connection fails, **Open Codex normally** offers a graceful restart without the bridge. Setup does not change the user's global model-provider configuration or force Desktop cloud hosts into local transport.
 
-## Verification
+The saved automatic-switching preference and effective connection are separate. After a normal Desktop relaunch, the app pauses switching until it verifies the connection again. Setup can be repeated when required. A lost connection or unconfirmed runtime account suspends automation; the Settings status explains this.
 
-```sh
-./scripts/run-tests.sh
-/usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_bridge.py' -v
-/usr/bin/python3 scripts/test-runtime-handoff.py
-```
+## Switching behavior
 
-`CODEX_TEST_BINARY` can select a particular bundled executable for the integration check. That check uses temporary profiles, synthetic credentials, and a loopback mock service; it never uses the user's real sign-in. It requests a switch during an in-flight model response and asserts that the same native turn completes using A then B, with one successful tool execution, its result preserved, no exposed private token response, and no runtime restart.
+- The default threshold is **3% remaining**, configurable from 1–99%. Decisions use raw percentages: 2.9% triggers, exactly 3% does not.
+- Fresh successful readings are required for both the current account and a replacement. The limiting reported quota window determines eligibility. Failed or cached readings cannot choose an account.
+- Existing model requests finish before handoff. The engine waits between requests while its account is selected and verified, then prepares a fresh request with the replacement account. Completed tools are not replayed and the engine is not restarted during a switch.
+- No eligible account means the current account stays selected. This application cannot create additional quota.
+- Credential or runtime uncertainty suspends switching. Recovery must confirm the account before automation resumes.
 
-The retained Swift tests run serially because their subprocess fixtures have short deadlines. The Command Line Tools runner disables the SDK's unavailable Testing/Foundation cross-import overlay; the application itself does not need this workaround.
+Profiles live under `~/Library/Application Support/Codex Automatic Account Switcher/` with private permissions. Successful selection updates the shared active Codex credential. Only one account manager should manage that credential at a time.
 
-## Compatibility and remaining validation
+## Verification and limits
 
-Live handoff is currently enabled only for engine **`0.174.0-alpha.17`**, the version exercised here. Unknown versions are rejected before holding requests. The bridge uses HTTP streaming and an experimental auth interface, with a conservative window inside the engine's acknowledged `Retry-After` wait. It is not an atomic engine-internal pause API.
+See [testing](docs/testing.md), [system design](docs/system-design.md), and [macOS builds](docs/platform-releases.md).
 
-The native shell/tool flow is verified against a mock backend. Two real ChatGPT accounts in the Desktop GUI, refresh-token rotation against the live service, account-bound encrypted reasoning/history, advanced tools, remote environments, and long concurrent workloads still need validation. Do not treat this prototype as a guarantee that every Desktop task can migrate between accounts. If all running turns cannot acknowledge a boundary within 45 seconds, the switch is skipped rather than forcing a process restart. If no eligible replacement exists, the current account stays selected; this cannot create additional quota.
+Automated checks use temporary profiles, synthetic credentials, and a loopback backend. They must not restart the user's active Desktop or change real accounts. Native-engine tests establish client behavior for the exercised paths; they do not establish live backend acceptance.
+
+Real-account Desktop handoff, service refresh-token rotation, account-bound history/reasoning, advanced tools, remote environments, and long concurrent workloads require separate target validation. The bridge is an experimental integration, not an atomic engine-internal pause API or a guarantee that every Desktop task can migrate.

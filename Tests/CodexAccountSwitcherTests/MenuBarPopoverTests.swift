@@ -18,15 +18,14 @@ struct MenuBarPopoverTests {
         for count in [0, 1, 2, 3, 4, 6, 20] {
             let model = try await makeModel(root: root.appending(path: "\(count)"), accountCount: count)
             await model.setShowsFiveHourUsage(expandedUsage)
-            let updater = AppUpdater()
             let host = NSHostingController(rootView: MenuBarPopover(
-                model: model, updater: updater
+                model: model
             ))
             let maximumSize = NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude)
             let manageHost = NSHostingController(rootView: ManageAccountsView(model: model, onBack: {}).frame(width: 400))
             let manageSize = manageHost.sizeThatFits(in: maximumSize)
             manageHeights[count] = manageSize.height
-            let settingsSize = NSHostingController(rootView: SettingsView(model: model, updater: updater, onBack: {}))
+            let settingsSize = NSHostingController(rootView: SettingsView(model: model, onBack: {}))
                 .sizeThatFits(in: maximumSize)
 
             let firstSize = host.sizeThatFits(in: NSSize(width: 400, height: 0))
@@ -58,7 +57,7 @@ struct MenuBarPopoverTests {
         let offer = NSSize(width: 400, height: 0)
         func height(_ model: AppModel) -> CGFloat {
             NSHostingController(rootView: MenuBarPopover(
-                model: model, updater: AppUpdater()
+                model: model
             )).sizeThatFits(in: offer).height
         }
         let originalHeight = height(large)

@@ -84,14 +84,12 @@ var targets: [Target] = [
 ]
 #if os(macOS)
 products.append(.executable(name: "CodexAccountSwitcher", targets: ["CodexAccountSwitcher"]))
-dependencies.append(.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6"))
 targets += [
     .executableTarget(
         name: "CodexAccountSwitcher",
-        dependencies: ["SwitcherCore", .product(name: "Sparkle", package: "Sparkle")],
+        dependencies: ["SwitcherCore"],
         resources: [.process("Resources/account-switcher-logo.png"), .copy("Resources/codex_bridge.py")],
         linkerSettings: [
-            .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             .linkedFramework("AppKit"),
             .linkedFramework("ServiceManagement"),
         ]

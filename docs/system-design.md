@@ -1,23 +1,27 @@
 # System design
 
-The native macOS UI and `SwitcherCore` retain the reference project's account registry, private per-account credential homes, browser sign-in, quota normalization, and cached usage display. `UPSTREAM.md` pins that extraction and its license.
+The macOS menu-bar app uses `SwitcherCore` for private account profiles, browser sign-in, raw quota readings, credential synchronization, and switch transactions. The upstream extraction and preserved license are recorded in `UPSTREAM.md`.
 
-`AutomaticSwitchPolicy` evaluates only successful readings from the current refresh. It compares remaining quota in each reported window with the persisted threshold, defaulting to 3%. `AccountController` schedules one switch after the refresh completes and limits repeated failed attempts. Automatic switching is opt-in.
+## Desktop setup
 
-## Live handoff
+`DesktopSetupCoordinator` separates a saved automation preference from effective connection readiness. Its states are restart required, connecting, ready, and failed. It discovers the expected Codex bundle through Launch Services or a validated user-selected application, checks the bundled engine and the exact Python interpreter used by the helper, and requests a graceful restart through a native confirmation. It never force-quits Desktop.
 
-`LiveRuntimeConnection` talks to private Unix sockets owned by `codex_bridge.py`. Desktop launches that helper through `CODEX_CLI_PATH`; the helper starts the original bundled engine and transparently relays its JSON-RPC messages. Auxiliary CLI commands go directly to the original binary. Private control replies never reach Desktop.
+A completed application launch is insufficient. Readiness requires bridge protocol v2, a supported provider-preserving engine, initialized native process, Desktop process ancestry, the active credential home, and matching person/workspace identity. Missing or unknown identity pauses automation. A five-second health monitor revalidates the connection outside account mutations. A failed connection offers normal-launch recovery.
 
-The helper supplies a Responses-compatible HTTP provider on loopback, preserving the native engine's tools, permissions, and history. It forwards credentials only to the fixed HTTPS Codex backend, rejects browser origins, respects system/environment proxies, rejects redirects, and passes request/response bytes through without interpreting compressed model payloads.
+The launcher supplies `CODEX_CLI_PATH` without globally forcing Desktop hosts into CLI transport. Cloud/remote host routing must remain under Desktop's own control. The helper launcher uses `/usr/bin/python3` explicitly rather than selecting an arbitrary interpreter from `PATH`.
 
-During a switch, new turns are queued and new model requests receive a retryable 503 with `Retry-After: 3`. In-flight streams are allowed to finish. Every tracked turn must acknowledge the current barrier, all concurrent request rejections must be acknowledged, and no forwarded request or admitted turn may remain in flight. The helper uses a conservative portion of the acknowledged retry delay to update auth before another sampling attempt starts.
+## Runtime boundary
 
-`SeamlessSwitchService` validates both profile identities, saves the outgoing credential, prepares all connected runtimes, selects the target through `account/login/start`, and verifies `getAuthStatus` against the target token. Only then does it install the selected active credential and commit the registry. Selection failures attempt rollback while the barrier remains active; requests are released on success or failure. The service has no Desktop termination dependency.
+`LiveRuntimeConnection` communicates with private local bridge sockets. The bridge preserves the native `openai` provider identity so persisted chats do not require provider migration. Model traffic uses a loopback proxy to wait at acknowledged native request boundaries while account selection changes. It must not replay completed tools or restart the native engine during handoff.
 
-The externally managed auth refresh callback delegates OAuth refresh to an isolated official app-server using the selected saved profile. A callback superseded by another account selection is rejected. Credential material is kept out of control responses, command arguments, and helper logs.
+Runtime transactions and status are defined by the runtime-owned bridge contract. Participants, deadlines, cancellation, selection confirmation, and recovery must be verified together; a live socket alone does not confirm an account. Runtime and saved-file identity remain separate state. Uncertainty suspends automatic switching until verified recovery.
 
-## Bounds
+## Quota and storage
 
-Preparation times out after 45 seconds. An abandoned barrier expires after 90 seconds. Private control sockets live in a current-user-only directory. Automatic handoff is restricted to the explicitly tested engine version; there is no fallback that closes Desktop.
+Threshold decisions use fresh successful readings and unrounded remaining percentages, defaulting to 3%. A replacement must have sufficient quota across its reported windows. Cached display values are not selection evidence.
 
-This is an experimental integration, not an engine-internal atomic handoff. See the README for the executed tests and the real-account, Desktop GUI, history/encryption, and advanced-tool checks that remain outstanding. Independent account managers writing the shared active credential concurrently are outside the supported setup.
+Profiles are stored separately from the upstream app with private permissions. The current active Codex credential is shared, so concurrent independent credential managers are unsupported. A safe transaction must preserve newer refreshed credentials and detect an external account change instead of overwriting it.
+
+## Validation bounds
+
+Automated tests use temporary profiles and a mock loopback backend. Native-engine checks must include existing-chat resume, tool execution, handoff, and clean shutdown. They do not establish acceptance by the live backend or correctness for every Desktop tool, remote environment, and long concurrent workload. Report installed-target validation separately from local tests and packaging.

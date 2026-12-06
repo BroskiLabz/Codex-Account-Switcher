@@ -1,12 +1,13 @@
 import SwitcherCore
 import SwiftUI
+import AppKit
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
-    @ObservedObject var updater: AppUpdater
     let onBack: () -> Void
 
     var body: some View {
+        ScrollView {
         VStack(spacing: 0) {
             PopoverHeader(
                 title: model.text("settings"),
@@ -93,9 +94,28 @@ struct SettingsView: View {
 
             sectionLabel("settings_automation")
             VStack(alignment: .leading, spacing: 10) {
-                Button("Launch connected Codex") { Task { await model.launchConnectedCodex() } }
-                    .buttonStyle(.bordered)
-                Text("For first-time setup, finish current tasks and quit Codex, then launch it here. Later switches keep it open.")
+                HStack(spacing: 8) {
+                    if model.connectionState.isConnecting { ProgressView().controlSize(.small) }
+                    Image(systemName: model.connectionReady ? "checkmark.circle.fill" : "link")
+                        .foregroundStyle(model.connectionReady ? .green : .secondary)
+                    Text(model.connectionStatusMessage)
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !model.connectionReady {
+                    Button("Set up automatic switching…") { Task { await model.connectCodex() } }
+                        .buttonStyle(.bordered)
+                        .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
+                    HStack {
+                        Button("Choose Codex…") { Task { await model.chooseCodexApplication() } }
+                        if case .failed = model.connectionState {
+                            Button("Open Codex normally") { Task { await model.openCodexNormally() } }
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
+                }
+                Text("Setup may ask you to restart Codex once. Finish running tasks first. Later account switches keep Codex open.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -103,6 +123,13 @@ struct SettingsView: View {
                     get: { model.settings.automaticSwitchingEnabled },
                     set: { enabled in Task { await model.chooseAutomaticSwitching(enabled) } }
                 ))
+                .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
+                if model.settings.automaticSwitchingEnabled, !model.automaticSwitchingEffective {
+                    Text("Automatic switching is paused until the Codex account connection is verified.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Text("Switch below remaining")
                     Spacer()
@@ -146,6 +173,8 @@ struct SettingsView: View {
         .font(.system(size: 13))
         .controlSize(.small)
         .onAppear { model.refreshLaunchAtLoginStatus() }
+        }
+        .frame(maxHeight: NSScreen.main.map { $0.visibleFrame.height * 0.8 } ?? 650)
     }
 
     private var rowDivider: some View {
