@@ -192,8 +192,6 @@ class Bridge:
         if message.get('method') == 'initialize':
             self.initialization_id = message.get('id')
             message.setdefault('params', {}).setdefault('capabilities', {})['experimentalApi'] = True
-        if message.get('method') == 'initialized':
-            self.initialized = True
         with self.condition:
             if self.gated and message.get('method') == 'turn/start':
                 self.queued.append(message)
@@ -204,10 +202,15 @@ class Bridge:
 
     def from_codex(self, message):
         with self.condition:
-            if self.initialization_id is not None and message.get('id') == self.initialization_id and 'result' in message:
-                agent = (message.get('result') or {}).get('userAgent', '')
-                match = re.search(r'/([^ ]+)', agent)
-                self.runtime_version = match.group(1) if match else None
+            if self.initialization_id is not None and message.get('id') == self.initialization_id and ('result' in message or 'error' in message):
+                self.initialization_id = None
+                result = message.get('result')
+                agent = result.get('userAgent') if isinstance(result, dict) else None
+                match = re.search(r'/([^ ]+)', agent) if isinstance(agent, str) else None
+                if 'error' not in message and 'method' not in message and match:
+                    # Desktop can send its next RPC without an initialized notification.
+                    self.runtime_version = match.group(1)
+                    self.initialized = True
             if 'result' in message or 'error' in message:
                 self.mutation_requests.discard(message.get('id'))
                 self.condition.notify_all()

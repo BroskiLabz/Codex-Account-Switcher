@@ -43,11 +43,6 @@ class Session:
             reader.start()
         self.rpc('initialize', {'clientInfo': {'name': 'handoff_probe', 'version': '0.2'},
                                 'capabilities': {'experimentalApi': True}})
-        self.notify('initialized', {})
-
-    def notify(self, method, params):
-        self.process.stdin.write(json.dumps({'method': method, 'params': params}) + '\n')
-        self.process.stdin.flush()
 
     def rpc(self, method, params):
         self.next_id += 1
@@ -205,6 +200,8 @@ shell_snapshot = false
             session = Session([sys.executable, str(runner)], environment, home)
             resumed = session.rpc('thread/resume', {'threadId': thread, 'cwd': home})
             assert resumed['thread']['id'] == thread, 'Existing chat changed on resume'
+            initialized = bridge.control_all({'method': 'status'})[0]
+            assert initialized['initialized'] and initialized['identityKnown'] and initialized['canSwitch'], initialized
             # Equal token bytes cannot confirm a workspace change in native memory.
             original_auth = Path(home, 'auth.json').read_bytes()
             altered = json.loads(original_auth)
@@ -247,6 +244,7 @@ shell_snapshot = false
             session = None
             assert json.loads(rollout.read_text().splitlines()[0])['payload']['model_provider'] == 'openai'
             print(json.dumps({'result': 'PASS', 'runtime': version, 'persistedOpenAIResume': True,
+                              'notificationFreeInitialization': True,
                               'unconnectedReuse': True, 'sameTurn': True, 'accounts': ['A', 'B'],
                               'toolExecutions': 1, 'toolResultPreserved': True, 'runtimeRestarted': False,
                               'closedInputShutdown': True, 'fileOnlyWorkspaceChangeRejected': True}))

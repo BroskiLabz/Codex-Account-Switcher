@@ -31,6 +31,64 @@ class FakeProcess:
         self.stdin = io.BytesIO()
 
 
+class InitializationTests(unittest.TestCase):
+    def setUp(self):
+        self.bridge = bridge_module.Bridge(FakeProcess())
+        self.bridge.from_desktop({'id': 1, 'method': 'initialize', 'params': {}})
+        self.response = {'id': 1, 'result': {'userAgent': 'codex/0.174.0-alpha.17 (macOS)'}}
+
+    def test_successful_reply_initializes_without_client_notification(self):
+        self.assertFalse(self.bridge.initialized)
+        self.assertTrue(self.bridge.from_codex(self.response))
+        self.assertTrue(self.bridge.initialized)
+        self.assertEqual(self.bridge.runtime_version, '0.174.0-alpha.17')
+        with patch.object(bridge_module, 'credential', side_effect=RuntimeError('No confirmed account')):
+            status = self.bridge.status()
+        self.assertFalse(status['identityKnown'])
+        self.assertFalse(status['canSwitch'])
+
+    def test_unrelated_error_and_malformed_replies_do_not_initialize(self):
+        for response in ({'id': 2, 'result': self.response['result']},
+                         {'id': 1, 'error': {'message': 'rejected'}},
+                         dict(self.response, error={}), dict(self.response, method='unrelated'),
+                         *({'id': 1, 'result': value} for value in (None, [], 'invalid', {}, {'userAgent': 17}, {'userAgent': 'codex'}))):
+            with self.subTest(response=response):
+                self.setUp()
+                self.assertTrue(self.bridge.from_codex(response))
+                self.bridge.from_desktop({'method': 'initialized'})
+                self.assertFalse(self.bridge.initialized)
+                self.assertIsNone(self.bridge.runtime_version)
+
+    def test_later_reply_cannot_reuse_a_failed_initialize_id(self):
+        self.bridge.from_codex({'id': 1, 'error': {'message': 'rejected'}})
+        self.bridge.from_codex(self.response)
+        self.assertFalse(self.bridge.initialized)
+
+    def test_optional_notification_is_forwarded_in_either_order(self):
+        notification = {'method': 'initialized'}
+        for before_reply in (False, True):
+            with self.subTest(before_reply=before_reply):
+                self.setUp()
+                if before_reply:
+                    self.bridge.from_desktop(notification)
+                    self.assertFalse(self.bridge.initialized)
+                self.bridge.from_codex(self.response)
+                if not before_reply:
+                    self.bridge.from_desktop(notification)
+                self.assertTrue(self.bridge.initialized)
+                self.assertEqual(json.loads(self.bridge.process.stdin.getvalue().splitlines()[-1]), notification)
+
+    def test_successful_handshake_keeps_runtime_and_identity_switch_gates(self):
+        token = synthetic_token()
+        self.bridge.rpc = lambda *args, **kwargs: {'authToken': token}
+        with patch.object(bridge_module, 'credential', return_value={'access_token': token, 'account_id': 'a'}):
+            self.bridge.from_codex({'id': 1, 'result': {'userAgent': 'codex/0.155.1 (macOS)'}})
+            status = self.bridge.status()
+            self.assertTrue(status['initialized'])
+            self.assertTrue(status['identityKnown'])
+            self.assertFalse(status['canSwitch'])
+
+
 class BridgeTests(unittest.TestCase):
     def setUp(self):
         self.bridge = bridge_module.Bridge(FakeProcess())
