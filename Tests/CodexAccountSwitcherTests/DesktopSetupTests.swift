@@ -164,7 +164,8 @@ struct DesktopSetupTests {
             activeHome: URL(fileURLWithPath: "/private/tmp/switcher-readiness-home")))
     }
 
-    @Test func olderHealthCheckCannotRestoreInvalidatedAccountConfirmation() async throws {
+    @Test(arguments: [false, true])
+    func olderHealthCheckCannotRestoreInvalidatedAccountConfirmation(reconnect: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "setup-health-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "home")
@@ -184,8 +185,12 @@ struct DesktopSetupTests {
         #expect(model.activeAccountID == profile.id)
         model.setRuntimeIdentityConfirmed(true)
         suspend = true
-        let refresh = Task { await model.refreshConnection() }
+        let refresh = Task {
+            if reconnect { await model.connectCodex() }
+            else { await model.refreshConnection() }
+        }
         while check == nil { await Task.yield() }
+        model.setRuntimeIdentityConfirmed(true)
         model.setRuntimeIdentityConfirmed(false)
         check?.resume(returning: true)
         await refresh.value

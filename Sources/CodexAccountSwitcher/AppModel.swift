@@ -84,7 +84,10 @@ final class AppModel: AccountController, @MainActor ObservableObject {
 
     func connectCodex(selectedApplication: URL? = nil) async {
         guard !isMutating, !isAddingAccount else { return }
+        setRuntimeIdentityConfirmed(false)
+        let checkedGeneration = accountGeneration
         await desktopSetup.connect(profile: currentProfile, selectedApplication: selectedApplication)
+        guard accountGeneration == checkedGeneration, !isMutating, !isAddingAccount else { return }
         setRuntimeIdentityConfirmed(connectionState.isReady)
     }
 
