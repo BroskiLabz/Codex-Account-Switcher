@@ -14,13 +14,15 @@ The launcher supplies `CODEX_CLI_PATH` without globally forcing Desktop hosts in
 
 `LiveRuntimeConnection` communicates with private local bridge sockets. The bridge preserves the native `openai` provider identity so persisted chats do not require provider migration. Model traffic uses a loopback proxy to wait at acknowledged native request boundaries while account selection changes. It must not replay completed tools or restart the native engine during handoff.
 
-Runtime transactions and status are defined by the runtime-owned bridge contract. Participants, deadlines, cancellation, selection confirmation, and recovery must be verified together; a live socket alone does not confirm an account. Runtime and saved-file identity remain separate state. Uncertainty suspends automatic switching until verified recovery.
+The [v2 contract](../scripts/fixtures/bridge-v2.schema.json) defines `status`, `prepare`, `select`, `complete`, and `cancel`. A lease fixes the transaction ID, participant runtime IDs/native PIDs, and deadline. A new engine waits while that transaction is active. `complete` follows the credential commit and native identity confirmation; `cancel` reconciles the running and saved account. An expired or uncertain selection stays held rather than releasing queued work under an unconfirmed account.
+
+Runtime and saved-file identity remain separate state. A live socket or an unresolved transaction cannot establish switch readiness. Recovery must reconcile the participants or wait for every old engine to exit before a new connection replaces an abandoned lease. The app's setup flow requests a graceful Desktop restart and verifies the replacement connection before restoring automation.
 
 ## Quota and storage
 
 Threshold decisions use fresh successful readings and unrounded remaining percentages, defaulting to 3%. A replacement must have sufficient quota across its reported windows. Cached display values are not selection evidence.
 
-Profiles are stored separately from the upstream app with private permissions. The current active Codex credential is shared, so concurrent independent credential managers are unsupported. A safe transaction must preserve newer refreshed credentials and detect an external account change instead of overwriting it.
+Profiles are stored separately from the upstream app with private permissions. Active-account quota and reset operations use the canonical active Codex home; inactive accounts use their profile homes. Synchronization compares refresh timestamps and the last synchronized credential digest, preserving both copies when ordering is ambiguous. Credential installation compares the active bytes again under the cooperating writer and native auth locks. These locks are released before model-boundary waits or native account RPCs. The current active Codex credential is shared, so concurrent independent credential managers are unsupported.
 
 ## Validation bounds
 

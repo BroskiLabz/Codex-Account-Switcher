@@ -17,4 +17,8 @@ The native integration check needs a compatible installed Codex engine:
 /usr/bin/python3 scripts/test-runtime-handoff.py
 ```
 
-It uses temporary profiles and a loopback service. Passing mock integration and packaged signature checks does not verify Desktop GUI behavior or live backend acceptance. Real-account handoff, token rotation against the service, account-bound history, and long concurrent workloads must be reported separately. Do not run them automatically against a user's active Desktop.
+It persists a normal `openai` chat, resumes it through the bridge, switches accounts in the same turn around one tool execution, and reuses the chat through an ordinary unconnected engine. It also checks closed-input shutdown. All credentials and the backend are synthetic and isolated in temporary profiles. Set `CODEX_TEST_BINARY` to choose a particular compatible bundled executable.
+
+The shared [status fixture](../scripts/fixtures/bridge-v2-status.json) is checked against Python's actual status response and Swift's Desktop readiness predicate. Deterministic transaction tests cover expiry, late native responses, credential conflicts, and unknown-account recovery; their passing does not establish every concurrent tool path.
+
+Passing mock integration and packaged signature checks does not verify Desktop GUI behavior or live backend acceptance. Real-account handoff, token rotation against the service, account-bound history, advanced tools, remote environments, and long concurrent workloads must be reported separately. Do not run them automatically against a user's active Desktop.

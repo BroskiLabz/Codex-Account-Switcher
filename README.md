@@ -24,6 +24,8 @@ Choose **Choose Codex…** if automatic discovery cannot find a renamed or custo
 
 The saved automatic-switching preference and effective connection are separate. After a normal Desktop relaunch, the app pauses switching until it verifies the connection again. Setup can be repeated when required. A lost connection or unconfirmed runtime account suspends automation; the Settings status explains this.
 
+If a handoff leaves the running account unconfirmed, finish any remaining work and use **Set up automatic switching…** to request **Restart Codex** again. Recovery may require every previous connected local engine to exit before a new connection can replace the abandoned transaction. Automation resumes only after the new connection verifies the account.
+
 ## Switching behavior
 
 - The default threshold is **3% remaining**, configurable from 1–99%. Decisions use raw percentages: 2.9% triggers, exactly 3% does not.
@@ -32,7 +34,7 @@ The saved automatic-switching preference and effective connection are separate. 
 - No eligible account means the current account stays selected. This application cannot create additional quota.
 - Credential or runtime uncertainty suspends switching. Recovery must confirm the account before automation resumes.
 
-Profiles live under `~/Library/Application Support/Codex Automatic Account Switcher/` with private permissions. Successful selection updates the shared active Codex credential. Only one account manager should manage that credential at a time.
+Profiles live under `~/Library/Application Support/Codex Automatic Account Switcher/` with private permissions. The active account's quota and reset operations use the shared active `CODEX_HOME` (normally `~/.codex`); inactive accounts use their saved profile homes. Synchronization preserves a newer saved credential and pauses on a conflict it cannot order safely. Successful selection updates the shared active Codex credential. Only one account manager should manage that credential at a time.
 
 ## Verification and limits
 
