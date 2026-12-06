@@ -5,19 +5,21 @@ public enum AutomaticSwitchPolicy {
                               freshUsage: [UUID: WeeklyUsage], threshold: Int) -> UUID? {
         guard AppSettings.lowUsageThresholdRange.contains(threshold), let activeID,
               let active = freshUsage[activeID], let activeRemaining = remaining(active),
-              activeRemaining < threshold else { return nil }
+              activeRemaining < Double(threshold) else { return nil }
         var target: UUID?
-        var best = threshold - 1
+        var best = Double(threshold) - 1
         for account in accounts where account.id != activeID {
-            guard let usage = freshUsage[account.id], let value = remaining(usage), value >= threshold else { continue }
+            guard let usage = freshUsage[account.id], let value = remaining(usage), value >= Double(threshold) else { continue }
             if value > best { target = account.id; best = value }
         }
         return target
     }
 
-    private static func remaining(_ usage: WeeklyUsage) -> Int? {
-        let windows = [usage.remainingPercent] + (usage.fiveHourRemainingPercent.map { [$0] } ?? [])
-        guard windows.allSatisfy({ (0...100).contains($0) }) else { return nil }
+    private static func remaining(_ usage: WeeklyUsage) -> Double? {
+        let weekly = usage.rawRemainingPercent ?? Double(usage.remainingPercent)
+        let fiveHour = usage.rawFiveHourRemainingPercent ?? usage.fiveHourRemainingPercent.map(Double.init)
+        let windows = [weekly] + (fiveHour.map { [$0] } ?? [])
+        guard windows.allSatisfy({ $0.isFinite && (0...100).contains($0) }) else { return nil }
         return windows.min()
     }
 }

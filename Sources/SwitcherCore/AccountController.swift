@@ -55,6 +55,11 @@ open class AccountController {
         willSet { if newValue != activeIdentityConfirmed { prepareForMutation() } }
         didSet { if activeIdentityConfirmed != oldValue { finishMutation() } }
     }
+    public private(set) var runtimeIdentityConfirmed = false {
+        willSet { if newValue != runtimeIdentityConfirmed { prepareForMutation() } }
+        didSet { if runtimeIdentityConfirmed != oldValue { finishMutation() } }
+    }
+    private var runtimeIdentityIndeterminate = false
 
     private let store: AccountStore
     private let codex: any AccountClient
@@ -469,6 +474,13 @@ open class AccountController {
                     visibleError = error
                 }
             }
+        } catch let error as RuntimeSwitchError {
+            withBatchedUpdates {
+                runtimeIdentityConfirmed = false
+                runtimeIdentityIndeterminate = true
+                activeIdentityConfirmed = false
+                reportError(error)
+            }
         } catch {
             reportError(error)
         }
@@ -593,6 +605,17 @@ open class AccountController {
         else { refreshWeeklyUsage() }
     }
 
+    public func setRuntimeIdentityConfirmed(_ confirmed: Bool) {
+        withBatchedUpdates {
+            runtimeIdentityConfirmed = confirmed
+            if confirmed {
+                runtimeIdentityIndeterminate = false
+                activeIdentityConfirmed = activeAccountID != nil || accounts.isEmpty
+            }
+        }
+        if !confirmed { automaticSwitchTask?.cancel() }
+    }
+
     public func setAutomaticSwitchThreshold(_ threshold: Int) async throws {
         guard AppSettings.lowUsageThresholdRange.contains(threshold) else { throw AccountStoreError.invalidUsageThreshold }
         try await enqueueThrowingSettingsUpdate { $0.automaticSwitchThreshold = threshold }
@@ -600,7 +623,7 @@ open class AccountController {
     }
 
     private func considerAutomaticSwitch() {
-        guard settings.automaticSwitchingEnabled, activeIdentityConfirmed,
+        guard settings.automaticSwitchingEnabled, activeIdentityConfirmed, runtimeIdentityConfirmed,
               !isMutating, !isAddingAccount, automaticSwitchTask == nil,
               lastAutomaticAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true,
               let targetID = AutomaticSwitchPolicy.target(accounts: accounts, activeID: activeAccountID,
@@ -848,7 +871,7 @@ open class AccountController {
             })
             withBatchedUpdates {
                 apply(registry)
-                activeIdentityConfirmed = activeAccountID != nil || accounts.isEmpty
+                activeIdentityConfirmed = !runtimeIdentityIndeterminate && (activeAccountID != nil || accounts.isEmpty)
             }
         } catch {
             withBatchedUpdates {

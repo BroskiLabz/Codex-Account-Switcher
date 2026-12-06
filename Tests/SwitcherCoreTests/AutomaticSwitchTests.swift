@@ -43,6 +43,25 @@ struct AutomaticSwitchTests {
             freshUsage: [a.id: usage(2), b.id: usage(80), c.id: usage(80)], threshold: 3) == c.id)
     }
 
+    @Test func switchingUsesRawPercentagesRatherThanRoundedLabels() throws {
+        let a = profile("a"), b = profile("b")
+        func reading(_ remaining: Double) throws -> WeeklyUsage {
+            try WeeklyUsageNormalizer.normalize([
+                RateLimitWindow(usedPercent: 100 - remaining, windowDurationMins: 10_080, resetsAt: 2_000_000_000),
+            ])
+        }
+        let below = try reading(2.9)
+        #expect(below.remainingPercent == 3)
+        #expect(AutomaticSwitchPolicy.target(accounts: [a, b], activeID: a.id,
+            freshUsage: [a.id: below, b.id: try reading(80)], threshold: 3) == b.id)
+        #expect(AutomaticSwitchPolicy.target(accounts: [a, b], activeID: a.id,
+            freshUsage: [a.id: try reading(3), b.id: try reading(80)], threshold: 3) == nil)
+        #expect(AutomaticSwitchPolicy.target(accounts: [a, b], activeID: a.id,
+            freshUsage: [a.id: try reading(1), b.id: below], threshold: 3) == nil)
+        let roundTrip = try JSONDecoder().decode(WeeklyUsage.self, from: JSONEncoder().encode(below))
+        #expect(roundTrip.rawRemainingPercent == below.rawRemainingPercent)
+    }
+
     @Test func liveSwitchVerifiesMemoryBeforePersistingAndReleasesTheBarrier() async throws {
         let fixture = try await HandoffFixture()
         defer { fixture.clean() }
@@ -83,6 +102,7 @@ struct AutomaticSwitchTests {
         let controller = AccountController(store: fixture.store, codex: HandoffQuotaClient(),
             switchService: SeamlessSwitchService(store: fixture.store, runtime: runtime))
         await controller.start()
+        controller.setRuntimeIdentityConfirmed(true)
         await controller.setAutomaticSwitchingEnabled(true)
         await controller.waitForWeeklyUsageRefresh()
         for _ in 0..<100 {
@@ -92,6 +112,40 @@ struct AutomaticSwitchTests {
         #expect(controller.activeAccountID == fixture.b.id)
         #expect(await runtime.calls == ["prepare", "select:b", "release"])
         await controller.waitForWeeklyUsageRefresh()
+    }
+
+    @Test @MainActor func savedPreferenceCannotEnableAutomationWithoutRuntimeConfirmation() async throws {
+        let fixture = try await HandoffFixture()
+        defer { fixture.clean() }
+        let runtime = RecordingRuntime()
+        let controller = AccountController(store: fixture.store, codex: HandoffQuotaClient(),
+            switchService: SeamlessSwitchService(store: fixture.store, runtime: runtime))
+        await controller.start()
+        await controller.setAutomaticSwitchingEnabled(true)
+        await controller.waitForWeeklyUsageRefresh()
+        #expect(controller.settings.automaticSwitchingEnabled)
+        #expect(!controller.runtimeIdentityConfirmed)
+        #expect(controller.activeAccountID == fixture.a.id)
+        #expect(await runtime.calls.isEmpty)
+    }
+
+    @Test @MainActor func failedRollbackStaysUnconfirmedAfterFileIdentityRefresh() async throws {
+        let fixture = try await HandoffFixture()
+        defer { fixture.clean() }
+        let runtime = RecordingRuntime(failBothSelections: true)
+        let controller = AccountController(store: fixture.store, codex: HandoffQuotaClient(),
+            switchService: SeamlessSwitchService(store: fixture.store, runtime: runtime))
+        await controller.start()
+        controller.setRuntimeIdentityConfirmed(true)
+        await controller.switchAccount(to: fixture.b.id)
+        await controller.waitForWeeklyUsageRefresh()
+        #expect(!controller.runtimeIdentityConfirmed)
+        #expect(!controller.activeIdentityConfirmed)
+        #expect(controller.visibleError != nil)
+        #expect(await runtime.calls == ["prepare", "select:b", "select:a", "release"])
+        controller.refreshWeeklyUsage()
+        await controller.waitForWeeklyUsageRefresh()
+        #expect(!controller.activeIdentityConfirmed)
     }
 }
 
@@ -116,8 +170,10 @@ private actor RecordingRuntime: RuntimeAccountSwitching {
     var calls: [String] = []
     let failOn: String?
     let failPrepare: Bool
-    init(failOn: String? = nil, failPrepare: Bool = false) {
+    let failBothSelections: Bool
+    init(failOn: String? = nil, failPrepare: Bool = false, failBothSelections: Bool = false) {
         self.failOn = failOn; self.failPrepare = failPrepare
+        self.failBothSelections = failBothSelections
     }
     func prepare(profileHome: URL) throws {
         calls.append("prepare")
@@ -125,7 +181,7 @@ private actor RecordingRuntime: RuntimeAccountSwitching {
     }
     func select(profileHome: URL, expectedAccountID: String) throws {
         calls.append("select:\(expectedAccountID)")
-        if expectedAccountID == failOn { throw CodexClientError.identityUnavailable }
+        if expectedAccountID == failOn || failBothSelections { throw CodexClientError.identityUnavailable }
     }
     func release() { calls.append("release") }
 }

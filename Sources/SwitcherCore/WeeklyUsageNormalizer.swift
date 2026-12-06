@@ -38,7 +38,9 @@ public enum WeeklyUsageNormalizer {
             fiveHourRemainingPercent: fiveHour.map { remainingPercent(for: $0) },
             fiveHourResetsAt: fiveHour.map { Date(timeIntervalSince1970: $0.resetsAt) },
             resetCreditsRemaining: resetCreditsRemaining,
-            resetCredits: resetCredits
+            resetCredits: resetCredits,
+            rawRemainingPercent: 100 - weekly.usedPercent,
+            rawFiveHourRemainingPercent: fiveHour.map { 100 - $0.usedPercent }
         )
     }
 

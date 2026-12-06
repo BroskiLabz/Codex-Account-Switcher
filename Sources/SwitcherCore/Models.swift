@@ -11,6 +11,7 @@ public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendab
     public var displayName: String
     public let email: String?
     public var accountID: String?
+    public var userID: String?
     public let createdAt: Date
     public var lastUsedAt: Date?
     public var note: String?
@@ -22,11 +23,13 @@ public struct AccountProfile: Codable, Identifiable, Equatable, Hashable, Sendab
         accountID: String?,
         createdAt: Date,
         lastUsedAt: Date? = nil,
-        note: String? = nil
+        note: String? = nil,
+        userID: String? = nil
     ) {
         self.id = id; self.displayName = displayName; self.email = email
         self.accountID = accountID; self.createdAt = createdAt; self.lastUsedAt = lastUsedAt
         self.note = note
+        self.userID = userID
     }
 
     private var normalizedNote: String? {
@@ -182,6 +185,8 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
     public let fiveHourResetsAt: Date?
     public let resetCreditsRemaining: Int?
     public let resetCredits: [BankedResetCredit]?
+    public let rawRemainingPercent: Double?
+    public let rawFiveHourRemainingPercent: Double?
 
     public init(
         remainingPercent: Int,
@@ -189,7 +194,9 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
         fiveHourRemainingPercent: Int? = nil,
         fiveHourResetsAt: Date? = nil,
         resetCreditsRemaining: Int? = nil,
-        resetCredits: [BankedResetCredit]? = nil
+        resetCredits: [BankedResetCredit]? = nil,
+        rawRemainingPercent: Double? = nil,
+        rawFiveHourRemainingPercent: Double? = nil
     ) {
         self.remainingPercent = remainingPercent
         self.resetsAt = resetsAt
@@ -197,6 +204,8 @@ public struct WeeklyUsage: Codable, Equatable, Sendable {
         self.fiveHourResetsAt = fiveHourResetsAt
         self.resetCreditsRemaining = resetCreditsRemaining
         self.resetCredits = resetCredits
+        self.rawRemainingPercent = rawRemainingPercent
+        self.rawFiveHourRemainingPercent = rawFiveHourRemainingPercent
     }
 }
 
@@ -242,8 +251,11 @@ public enum UsageViewState: Equatable, Sendable {
 public struct AccountIdentity: Equatable, Sendable {
     public let accountID: String?
     public let email: String?
+    public let userID: String?
 
-    public init(accountID: String?, email: String?) { self.accountID = accountID; self.email = email }
+    public init(accountID: String?, email: String?, userID: String? = nil) {
+        self.accountID = accountID; self.email = email; self.userID = userID
+    }
 
     public var suggestedDisplayName: String {
         guard let email, let localPart = email.split(separator: "@").first else {
@@ -255,6 +267,9 @@ public struct AccountIdentity: Equatable, Sendable {
     public func matches(_ profile: AccountProfile) -> Bool {
         if let expected = profile.accountID, let actual = accountID {
             guard expected == actual else { return false }
+            if let expectedUser = profile.userID {
+                guard let userID, expectedUser == userID else { return false }
+            }
             if let expectedEmail = profile.email, let actualEmail = email {
                 return expectedEmail.caseInsensitiveCompare(actualEmail) == .orderedSame
             }
@@ -314,6 +329,7 @@ public enum AccountStoreError: LocalizedError, Equatable, Sendable {
     case activeProfileMissing
     case activeCredentialMissing
     case activeCredentialMismatch
+    case credentialConflict
     case targetCredentialMissing
     case duplicateAccount
     case cannotRemoveActiveAccount
@@ -330,6 +346,8 @@ public enum AccountStoreError: LocalizedError, Equatable, Sendable {
             "The active Codex auth.json file is missing."
         case .activeCredentialMismatch:
             "Codex is signed in to a different account than Switcher expects. No saved credential was overwritten. Use Register Current Account to associate the current login before switching."
+        case .credentialConflict:
+            "Both copies of this login changed and their order cannot be confirmed. Credentials were preserved. Sign in again to resolve the conflict."
         case .targetCredentialMissing:
             "The selected account has no saved auth.json file."
         case .duplicateAccount:

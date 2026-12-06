@@ -22,13 +22,15 @@ struct ParsedCredential: Sendable {
     let email: String?
     let rawEmail: String?
     let rawAccessToken: String?
+    let userID: String?
+    let lastRefresh: Date?
     let planType: String?
     let subscriptionActiveUntilText: String?
     let subscriptionLastCheckedText: String?
 
     var localIdentity: AccountIdentity? {
         guard hasTokens, let accountID = selectedAccountID ?? tokenAccountID else { return nil }
-        return AccountIdentity(accountID: accountID, email: email)
+        return AccountIdentity(accountID: accountID, email: email, userID: userID)
     }
 
     static func decode(_ data: Data) throws -> ParsedCredential {
@@ -41,6 +43,8 @@ struct ParsedCredential: Sendable {
                 email: nil,
                 rawEmail: nil,
                 rawAccessToken: nil,
+                userID: nil,
+                lastRefresh: nil,
                 planType: nil,
                 subscriptionActiveUntilText: nil,
                 subscriptionLastCheckedText: nil
@@ -48,6 +52,7 @@ struct ParsedCredential: Sendable {
         }
         let claims = try tokens.id_token.map(decodeClaims)
         let auth = claims?.auth
+        let accessClaims = tokens.access_token.flatMap { try? decodeClaims($0) }
         return ParsedCredential(
             hasTokens: true,
             selectedAccountID: nonempty(tokens.account_id),
@@ -55,6 +60,9 @@ struct ParsedCredential: Sendable {
             email: nonempty(claims?.email),
             rawEmail: claims?.email,
             rawAccessToken: tokens.access_token,
+            userID: nonempty(auth?.chatgpt_user_id) ?? nonempty(auth?.user_id) ?? nonempty(claims?.sub)
+                ?? nonempty(accessClaims?.auth?.chatgpt_user_id) ?? nonempty(accessClaims?.auth?.user_id) ?? nonempty(accessClaims?.sub),
+            lastRefresh: credential.last_refresh.flatMap(ISO8601Timestamp.parse),
             planType: auth?.chatgpt_plan_type,
             subscriptionActiveUntilText: auth?.chatgpt_subscription_active_until,
             subscriptionLastCheckedText: auth?.chatgpt_subscription_last_checked
@@ -120,6 +128,7 @@ struct ParsedCredential: Sendable {
 
     private struct CredentialPayload: Decodable {
         let tokens: TokensPayload?
+        let last_refresh: String?
     }
 
     private struct TokensPayload: Decodable {
@@ -131,14 +140,18 @@ struct ParsedCredential: Sendable {
     private struct ClaimsPayload: Decodable {
         let email: String?
         let auth: AuthPayload?
+        let sub: String?
 
         enum CodingKeys: String, CodingKey {
             case email
+            case sub
             case auth = "https://api.openai.com/auth"
         }
     }
 
     private struct AuthPayload: Decodable {
+        let chatgpt_user_id: String?
+        let user_id: String?
         let chatgpt_account_id: String?
         let chatgpt_plan_type: String?
         let chatgpt_subscription_active_until: String?

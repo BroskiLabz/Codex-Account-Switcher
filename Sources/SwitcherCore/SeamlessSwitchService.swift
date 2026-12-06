@@ -1,5 +1,19 @@
 import Foundation
 
+public enum RuntimeSwitchError: LocalizedError, Equatable, Sendable {
+    case indeterminate
+    case credentialChanged
+
+    public var errorDescription: String? {
+        switch self {
+        case .indeterminate:
+            "The running Codex account could not be confirmed. Automatic switching is suspended until the connection is verified."
+        case .credentialChanged:
+            "The Codex login changed during the handoff. The newer login was preserved; reconnect before switching again."
+        }
+    }
+}
+
 public protocol RuntimeAccountSwitching: Sendable {
     func prepare(profileHome: URL) async throws
     func select(profileHome: URL, expectedAccountID: String) async throws
@@ -52,9 +66,7 @@ public actor SeamlessSwitchService: SwitchServicing {
                     try await store.commitActiveAccountID(originalID)
                 } catch {
                     try? await runtime.release()
-                    throw NSError(domain: "CodexAccountSwitcher.LiveSwitch", code: 2, userInfo: [
-                        NSLocalizedDescriptionKey: "The switch failed and the previous account could not be confirmed. Check the connected account before continuing.",
-                    ])
+                    throw RuntimeSwitchError.indeterminate
                 }
             }
             try? await runtime.release()
