@@ -1,16 +1,9 @@
-# Platform Releases
+# macOS builds and releases
 
-## Unified Version Sources
+This extraction supports the macOS menu-bar app. Upstream Windows, website, signing keys, feeds, and publication workflows are not included.
 
-macOS and Windows publish together from a single `v<major>.<minor>.<patch>` tag on `main`. Before building, `scripts/validate-release-tag.mjs` checks that all three build version definitions match the tag:
+`./scripts/package-local-app.sh` builds the app and verifies its signature. Local builds use an ad-hoc signature. Set `CODESIGN_IDENTITY` to use an installed Developer ID identity. Packaging does not notarize, publish, or install the app, and no automatic update feed is configured.
 
-1. `Sources/SwitcherCore/Models.swift` (`SwitcherVersion.current`)
-2. `scripts/package-local-app.sh` (`APP_VERSION=${RELEASE_VERSION:-...}`)
-3. `windows/Directory.Build.props` (`<Version>...</Version>`)
+`node scripts/validate-release-tag.mjs v0.2.3` checks the shared-core version and packaging default. `RELEASE_VERSION` can override the bundle version for an explicitly prepared release.
 
-## Release Pipeline (`.github/workflows/release.yml`)
-
-1. **`validate`** — Verifies tag format, commit ancestry on `main`, absence of an existing release for that tag, and script tests.
-2. **`macos`** — Runs `./scripts/run-tests.sh`, packages `Codex Account Switcher.app`, signs with Developer ID, notarizes and staples both the app and `Codex-Account-Switcher-macos-arm64.dmg`, generates `.sha256`, and signs `appcast.xml` for Sparkle.
-3. **`windows`** — Runs Windows process-tree checks, shared-core Swift tests, host integration checks, WPF UI checks, builds self-contained `Codex-Account-Switcher-windows-x64.exe` with embedded `SwiftRuntime.zip`, and verifies `--self-test`.
-4. **`publish`** — Verifies all artifacts and checksums via `scripts/verify-release-artifacts.mjs` and publishes one GitHub Release, triggering `.github/workflows/pages.yml` to update the hosted Sparkle `appcast.xml`.
+`.github/workflows/ci.yml` runs the supported Swift, bridge, release-configuration, and packaging checks. Its artifact is a local test build. A public release still requires an explicitly configured Developer ID/notarization and distribution process. Existing native-engine checks require an installed compatible Codex executable and are run separately from hosted CI.

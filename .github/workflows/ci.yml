@@ -1,0 +1,26 @@
+name: macOS checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Swift regression tests
+        run: ./scripts/run-tests.sh
+      - name: Bridge regression tests
+        run: /usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_bridge.py' -v
+      - name: Release configuration tests
+        run: node --test scripts/tests/*.test.mjs
+      - name: Package local app
+        run: ./scripts/package-local-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-local-build
+          path: .build/*/release/Codex Automatic Account Switcher.app

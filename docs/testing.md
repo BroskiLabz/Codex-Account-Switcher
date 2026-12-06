@@ -1,30 +1,20 @@
 # Testing
 
-## Unified Swift Test Suite
+Run supported checks from the repository root:
 
-All Swift unit and integration tests live in `Tests/`:
-
-- `Tests/SwitcherCoreTests/` — Shared core tests covering `AccountController`, `AccountStore` / credential sync, `SwitchService`, `CodexClientTransportTests` (process reuse, concurrency, idle expiry, timeouts, cancellation, credential replacement), `LiveSubscriptionTests` (JWT snapshots, HTTP transport validation, 401 inactive renewal & backoff, npm wrapper unwrapping), `AutoResetTests`, `WeeklyUsageNormalizerTests`, and `WindowsProfileRemovalTests` (on Windows).
-- `Tests/CodexAccountSwitcherTests/` — macOS client tests covering `CodexClient`, `CodexExecutableLocator` (POSIX + `fish` login shells), `MenuBarPopover` / `ManageAccountsView` height bounds, `DesktopController`, `AppUpdater`, and `LaunchAtLoginState`.
-
-Run the full Swift suite locally (supports both full Xcode and macOS Command Line Tools):
-
-```bash
+```sh
 ./scripts/run-tests.sh
-```
-
-`CodexClientTransportTests` automatically materializes a local Python JSON-RPC fixture on POSIX when `SWITCHER_TEST_RPC_EXE` is unset, and uses the compiled `CodexAccountSwitcher.Checks.exe` fixture on Windows CI.
-
-## Release & Site Script Tests
-
-```bash
+/usr/bin/python3 -m unittest discover -s scripts/tests -p 'test_bridge.py' -v
 node --test scripts/tests/*.test.mjs
+./scripts/package-local-app.sh
 ```
 
-## Windows Native & UI Checks
+The Swift suites cover account persistence, quota decisions, credential transactions, subprocess transport, macOS setup state, and UI layout. The Python suite uses isolated fixtures. Release configuration tests check the supported version sources and CI packaging surface; omitted upstream Windows and website projects are not test dependencies.
 
-Executed in `.github/workflows/windows.yml` on `windows-latest`:
+The native integration check needs a compatible installed Codex engine:
 
-- `CodexAccountSwitcher.Checks` — Process-tree termination/isolation (`desktop-close`) and `CoreClient` ↔ `SwitcherHost.exe` stdio/ACL roundtrips.
-- `CodexAccountSwitcher.UiChecks` — Headless WPF rendering, navigation, settings bindings, drag-and-drop wiring, and tray icon checks.
-- Packaged `--self-test` — Runs the self-contained single-file EXE in a stripped `PATH` without `.NET` or Swift SDKs installed.
+```sh
+/usr/bin/python3 scripts/test-runtime-handoff.py
+```
+
+It uses temporary profiles and a loopback service. Passing mock integration and packaged signature checks does not verify Desktop GUI behavior or live backend acceptance. Real-account handoff, token rotation against the service, account-bound history, and long concurrent workloads must be reported separately. Do not run them automatically against a user's active Desktop.
