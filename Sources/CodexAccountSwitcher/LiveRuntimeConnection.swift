@@ -22,6 +22,19 @@ private final class ControlProcess: @unchecked Sendable {
     }
 }
 
+private extension JSONValue {
+    var foundationValue: Any {
+        switch self {
+        case let .object(value): value.mapValues(\.foundationValue)
+        case let .array(value): value.map(\.foundationValue)
+        case let .string(value): value
+        case let .number(value): value
+        case let .bool(value): value
+        case .null: NSNull()
+        }
+    }
+}
+
 actor LiveRuntimeConnection: RuntimeAccountSwitching {
     static var helper: URL {
         let name = "CodexAccountSwitcher_CodexAccountSwitcher.bundle"
@@ -34,16 +47,19 @@ actor LiveRuntimeConnection: RuntimeAccountSwitching {
     }
 
     private let activeHome: URL
+    private let controlHelper: URL
     private var lease: JSONValue?
     private var transactionID: String?
     private var selected = false
 
-    init(activeHome: URL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory() + "/.codex")) {
+    init(activeHome: URL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory() + "/.codex"),
+         controlHelper: URL = LiveRuntimeConnection.helper) {
         self.activeHome = activeHome
+        self.controlHelper = controlHelper
     }
 
     func prepare(profileHome: URL) async throws {
-        guard transactionID == nil else { throw RuntimeSwitchError.indeterminate }
+        if transactionID != nil { try await cancelTransaction() }
         let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         transactionID = id
         do {
@@ -91,8 +107,8 @@ actor LiveRuntimeConnection: RuntimeAccountSwitching {
     }
 
     private func command(_ method: String, values: [String: JSONValue], cancellationSensitive: Bool = true) async throws -> JSONValue {
-        let input = try JSONEncoder().encode(JSONValue.object(["method": .string(method), "params": .object(values)]))
-        let helper = Self.helper
+        let input = try JSONSerialization.data(withJSONObject: ["method": method, "params": values.mapValues(\.foundationValue)])
+        let helper = controlHelper
         let control = ControlProcess()
         let operation = Task.detached {
             let process = control.process

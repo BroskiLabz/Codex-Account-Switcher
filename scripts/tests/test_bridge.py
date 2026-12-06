@@ -1,3 +1,4 @@
+import base64
 import importlib.util
 import io
 import json
@@ -17,6 +18,11 @@ HELPER = Path(__file__).resolve().parents[2] / 'Sources/CodexAccountSwitcher/Res
 spec = importlib.util.spec_from_file_location('codex_bridge', HELPER)
 bridge_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge_module)
+
+
+def synthetic_token(user='user-a', account='a'):
+    payload = {'https://api.openai.com/auth': {'chatgpt_user_id': user, 'chatgpt_account_id': account}}
+    return 'header.' + base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=') + '.synthetic'
 
 
 class FakeProcess:
@@ -356,15 +362,51 @@ class TransactionRegressionTests(unittest.TestCase):
             self.assertEqual(auth.read_bytes(), original)
             self.assertIn('error', replies[0])
 
+    def test_missing_manifest_cannot_forget_a_live_unknown_participant(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'CODEX_SWITCHER_BRIDGE_DIR': directory}):
+            self.lease['participants'][0]['nativePID'] = os.getpid()
+            request = {'method': 'cancel', 'params': {'lease': self.lease, 'activeHome': '/unused'}}
+            with patch.object(bridge_module, 'call_runtime', side_effect=FileNotFoundError):
+                with self.assertRaises(bridge_module.BridgeError) as raised:
+                    bridge_module.control_all(request)
+                self.assertEqual(raised.exception.code, 'indeterminate')
+            with patch.object(bridge_module, 'call_runtime', return_value={'runtimeID': self.bridge.runtime_id, 'accountID': 'a'}) as called:
+                self.assertEqual(bridge_module.control_all(request)[0]['accountID'], 'a')
+                self.assertEqual(called.call_args.args[1]['params']['lease'], self.lease)
+            self.lease['participants'][0]['nativePID'] = 2147483647
+            with patch.object(bridge_module, 'call_runtime') as called:
+                self.assertEqual(bridge_module.control_all(request), [])
+                called.assert_not_called()
+
+    def test_same_token_does_not_confirm_a_different_workspace_or_missing_person(self):
+        token = synthetic_token()
+        self.bridge.rpc = lambda *a, **k: {'authToken': token}
+        with patch.object(bridge_module, 'credential', return_value={'access_token': token, 'account_id': 'b'}):
+            status = self.bridge.status()
+            self.assertFalse(status['identityKnown'])
+            self.assertFalse(status['canSwitch'])
+            self.assertIsNone(status['accountID'])
+        self.assertFalse(bridge_module.same_identity({'access_token': 'opaque', 'account_id': 'a'}, 'opaque'))
+
+    def test_unresolved_barrier_or_selection_cannot_report_switch_readiness(self):
+        self.bridge.rpc = lambda *a, **k: {'authToken': synthetic_token()}
+        with patch.object(bridge_module, 'credential', return_value={'access_token': synthetic_token(), 'account_id': 'a'}):
+            self.assertTrue(self.bridge.status()['canSwitch'])
+            self.bridge.gated = True
+            self.assertFalse(self.bridge.status()['canSwitch'])
+            self.bridge.gated = False
+            self.bridge.selection_dirty = True
+            self.assertFalse(self.bridge.status()['canSwitch'])
+
     def test_complete_cannot_commit_after_confirmation_crosses_deadline(self):
         with tempfile.TemporaryDirectory() as home:
             auth = Path(home, 'auth.json')
-            auth.write_text(json.dumps({'tokens': {'access_token': 'a', 'account_id': 'a'}}))
+            auth.write_text(json.dumps({'tokens': {'access_token': synthetic_token(), 'account_id': 'a'}}))
             auth.chmod(0o600)
             self.bridge.gated = self.bridge.selection_dirty = True
             def rpc(*args):
                 self.bridge.expire_gate(self.bridge.gate_generation)
-                return {'authToken': 'a'}
+                return {'authToken': synthetic_token()}
             self.bridge.rpc = rpc
             with self.assertRaises(bridge_module.BridgeError):
                 self.bridge.control({'method': 'complete', 'params': {'lease': self.lease, 'activeHome': home}})
@@ -378,10 +420,10 @@ class TransactionRegressionTests(unittest.TestCase):
     def test_refresh_snapshot_releases_locks_and_preserves_external_login(self):
         with tempfile.TemporaryDirectory() as home:
             auth = Path(home, 'auth.json')
-            auth.write_text(json.dumps({'tokens': {'access_token': 'a', 'account_id': 'a'}}))
+            auth.write_text(json.dumps({'tokens': {'access_token': synthetic_token(), 'account_id': 'a'}}))
             auth.chmod(0o600)
             self.bridge.active_home = home
-            self.bridge.known_tokens = {'access_token': 'a', 'account_id': 'a'}
+            self.bridge.known_tokens = {'access_token': synthetic_token(), 'account_id': 'a'}
             replies = []
             self.bridge.send = replies.append
             class RefreshProcess:

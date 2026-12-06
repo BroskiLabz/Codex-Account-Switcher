@@ -59,8 +59,6 @@ def credential(home):
 
 
 def same_identity(expected, actual_token):
-    if secrets.compare_digest(expected['access_token'], actual_token):
-        return True
     def claims(token):
         try:
             payload = token.split('.')[1]
@@ -341,7 +339,7 @@ class Bridge:
                     activeHome=str(Path(self.active_home).resolve()), providerPreserving=True,
                     identityKnown=confirmed, initialized=self.initialized, gated=self.gated,
                     runningTurns=len(self.turns), runtimeVersion=self.runtime_version,
-                    canSwitch=self.runtime_version in VERIFIED_RUNTIMES and confirmed,
+                    canSwitch=self.runtime_version in VERIFIED_RUNTIMES and confirmed and not self.gated and not self.selection_dirty,
                     rateLimits=self.latest_limits)
 
     def control(self, request):
@@ -645,6 +643,7 @@ def control_all(request):
         return results
     manifest = directory / 'transaction.json'
     with private_lock(directory / 'transaction.lock', timeout=CONTROL_SECONDS):
+        participants = None
         if method == 'prepare':
             if manifest.exists():
                 raise BridgeError('conflict', 'A previous account transaction needs reconciliation.')
@@ -664,15 +663,27 @@ def control_all(request):
                 if params.get('transactionID') == recorded.get('transactionID'):
                     lease = {key: recorded[key] for key in ('transactionID', 'participants', 'deadlineUnixMs')}
             if method == 'cancel' and not manifest.exists():
-                return []
-            if not manifest.exists() or not isinstance(lease, dict):
+                if lease is None:
+                    return []
+                participants = []
+                for participant in lease['participants']:
+                    try:
+                        os.kill(participant['nativePID'], 0)
+                        participants.append(participant)
+                    except ProcessLookupError:
+                        pass
+                if not participants:
+                    return []
+            if not isinstance(lease, dict) or (not manifest.exists() and participants is None):
                 raise BridgeError('indeterminate', 'The account transaction is unavailable.')
-            recorded = json.loads(manifest.read_text())
-            if any(recorded.get(key) != lease.get(key) for key in ('transactionID', 'participants', 'deadlineUnixMs')):
-                raise BridgeError('conflict', 'The account transaction identity changed.')
+            if manifest.exists():
+                recorded = json.loads(manifest.read_text())
+                if any(recorded.get(key) != lease.get(key) for key in ('transactionID', 'participants', 'deadlineUnixMs')):
+                    raise BridgeError('conflict', 'The account transaction identity changed.')
             if method not in ('select', 'complete', 'cancel'):
                 raise BridgeError('conflict', 'Unknown account transaction operation.')
-            write_private_json(manifest, dict(lease, phase=method))
+            if manifest.exists():
+                write_private_json(manifest, dict(lease, phase=method))
         forwarded = {'method': method, 'params': dict(params, lease=lease)}
         def call(participant):
             result = call_runtime(participant['socketPath'], forwarded)
@@ -680,8 +691,9 @@ def control_all(request):
                 raise BridgeError('indeterminate', 'A connected runtime was replaced during the transaction.')
             return result
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(lease['participants'])) as executor:
-                results = list(executor.map(call, lease['participants']))
+            participants = participants if participants is not None else lease['participants']
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(participants)) as executor:
+                results = list(executor.map(call, participants))
         except Exception as error:
             if method == 'prepare':
                 for participant in lease['participants']:

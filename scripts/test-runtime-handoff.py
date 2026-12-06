@@ -205,6 +205,15 @@ shell_snapshot = false
             session = Session([sys.executable, str(runner)], environment, home)
             resumed = session.rpc('thread/resume', {'threadId': thread, 'cwd': home})
             assert resumed['thread']['id'] == thread, 'Existing chat changed on resume'
+            # Equal token bytes cannot confirm a workspace change in native memory.
+            original_auth = Path(home, 'auth.json').read_bytes()
+            altered = json.loads(original_auth)
+            altered['tokens']['account_id'] = 'synthetic-account-b'
+            bridge.write_private_json(Path(home, 'auth.json'), altered)
+            unknown = bridge.control_all({'method': 'status'})[0]
+            assert not unknown['identityKnown'] and not unknown['canSwitch'], 'A file-only workspace change was falsely confirmed'
+            assert json.loads(Path(home, 'auth.json').read_text())['tokens']['account_id'] == 'synthetic-account-b'
+            Path(home, 'auth.json').write_bytes(original_auth)
             turn = session.turn(thread, 'Run the requested harmless tool once, then complete.')
             assert first_request.wait(20), 'The initial model request never arrived'
             status = bridge.control_all({'method': 'status'})[0]
@@ -240,7 +249,7 @@ shell_snapshot = false
             print(json.dumps({'result': 'PASS', 'runtime': version, 'persistedOpenAIResume': True,
                               'unconnectedReuse': True, 'sameTurn': True, 'accounts': ['A', 'B'],
                               'toolExecutions': 1, 'toolResultPreserved': True, 'runtimeRestarted': False,
-                              'closedInputShutdown': True}))
+                              'closedInputShutdown': True, 'fileOnlyWorkspaceChangeRejected': True}))
         except Exception:
             if session:
                 print('\n'.join(session.errors[-8:]), file=sys.stderr)
