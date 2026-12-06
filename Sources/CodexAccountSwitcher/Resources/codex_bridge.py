@@ -725,6 +725,21 @@ def run_bridge(real, arguments, upstream='https://chatgpt.com/backend-api/codex'
     for key, value in overrides.items():
         child_args += ['-c', key + '=' + json.dumps(value)]
     environment = dict(os.environ, CODEX_CLI_PATH=real)
+    try:
+        parent_pid = environment.get('CODEX_MCP_PARENT_PID', '')
+        if re.fullmatch(r'[0-9]+', parent_pid) and int(parent_pid) == os.getppid():
+            bindings = json.loads(environment.get('CODEX_MCP_PARENT_BINDING', ''))
+            # Python's decoder also accepts NaN/Infinity, which native JSON rejects.
+            json.dumps(bindings, allow_nan=False)
+            entries = bindings if isinstance(bindings, list) else [bindings]
+            if any(isinstance(entry, dict)
+                   and all(isinstance(entry.get(key), str) for key in ('plugin_id', 'server_name', 'id', 'path'))
+                   and type(entry.get('pid')) is int and 0 < entry['pid'] <= 2147483647
+                   and Path(entry['path']).is_absolute() for entry in entries):
+                # Relay the immediate launcher identity; the native child still authenticates the socket owner.
+                environment['CODEX_MCP_PARENT_PID'] = str(os.getpid())
+    except (ValueError, RecursionError):
+        pass
     socket_path = bridge_directory() / (str(os.getpid()) + '.sock')
     class Control(socketserver.StreamRequestHandler):
         def handle(self):

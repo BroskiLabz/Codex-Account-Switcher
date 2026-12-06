@@ -533,6 +533,44 @@ class TransactionRegressionTests(unittest.TestCase):
 
 
 class ProcessLifecycleTests(unittest.TestCase):
+    def launch_environment(self, metadata):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, metadata, clear=True), \
+                patch.object(bridge_module, 'bridge_directory', return_value=Path(home)), \
+                patch.object(bridge_module.os, 'getppid', return_value=100), \
+                patch.object(bridge_module.os, 'getpid', return_value=200), \
+                patch('http.server.ThreadingHTTPServer') as server, \
+                patch.object(bridge_module.subprocess, 'Popen', side_effect=OSError('captured launch')) as launch:
+            server.return_value.server_port = 123
+            with self.assertRaisesRegex(OSError, 'captured launch'):
+                bridge_module.run_bridge('/synthetic/codex', ['app-server'])
+            return launch.call_args.kwargs['env']
+
+    def test_parent_binding_relay_preserves_binding_bytes_and_socket_owner(self):
+        binding = {'plugin_id': 'test@local', 'server_name': 'tools', 'id': 'nonce', 'path': '/tmp/private/mcp', 'pid': 100}
+        for value in (binding, [None, binding, {'plugin_id': 'invalid'}]):
+            with self.subTest(value=value):
+                raw = json.dumps(value, indent=2) + '\n'
+                metadata = {'CODEX_MCP_PARENT_PID': '100', 'CODEX_MCP_PARENT_BINDING': raw}
+                environment = self.launch_environment(metadata)
+                self.assertEqual(environment['CODEX_MCP_PARENT_PID'], '200')
+                self.assertEqual(environment['CODEX_MCP_PARENT_BINDING'], raw)
+                self.assertEqual(metadata['CODEX_MCP_PARENT_PID'], '100')
+
+    def test_missing_stale_or_malformed_parent_metadata_is_not_upgraded(self):
+        binding = {'plugin_id': 'test@local', 'server_name': 'tools', 'id': 'nonce', 'path': '/tmp/private/mcp', 'pid': 100}
+        raw = json.dumps(binding)
+        invalid = ({}, {'CODEX_MCP_PARENT_PID': '100'}, {'CODEX_MCP_PARENT_BINDING': raw},
+                   *({'CODEX_MCP_PARENT_PID': pid, 'CODEX_MCP_PARENT_BINDING': raw}
+                     for pid in ('99', 'bad', '-100', '100.0', ' 100', '１００')),
+                   *({'CODEX_MCP_PARENT_PID': '100', 'CODEX_MCP_PARENT_BINDING': value}
+                     for value in ('{', 'null', '[]', '{}', '[null]', json.dumps(dict(binding, pid=True)),
+                                   json.dumps(dict(binding, pid=2147483648)), json.dumps(dict(binding, path='relative')),
+                                   json.dumps(dict(binding, id=None)), json.dumps(dict(binding, extra=float('nan'))))))
+        for metadata in invalid:
+            with self.subTest(metadata=metadata):
+                environment = self.launch_environment(metadata)
+                self.assertEqual(environment, dict(metadata, CODEX_CLI_PATH='/synthetic/codex'))
+
     def test_closed_input_and_startup_failure_clean_up_the_socket(self):
         import subprocess
         for executable, success in [('/usr/bin/cat', True), ('/does/not/exist', False)]:
