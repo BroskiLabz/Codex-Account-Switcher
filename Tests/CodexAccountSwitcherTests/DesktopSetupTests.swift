@@ -11,7 +11,7 @@ struct DesktopSetupTests {
     @Test func laterDoesNotQuitOrLaunchAndLeavesRestartRequired() async {
         let system = SetupSystemFixture()
         system.approvesRestart = false
-        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        let setup = DesktopSetupCoordinator(system: system) { pid, _ in pid == 20 }
         await setup.connect(profile: profile)
         #expect(setup.state == .restartRequired)
         #expect(system.calls == ["discover", "preflight", "status", "approve"])
@@ -37,7 +37,7 @@ struct DesktopSetupTests {
         }
         await setup.connect(profile: profile)
         #expect(setup.state == .ready)
-        #expect(checked == [20])
+        #expect(checked == [10, 20])
         #expect(system.calls == ["discover", "preflight", "status", "approve", "install", "quit", "launch"])
     }
 
@@ -48,6 +48,31 @@ struct DesktopSetupTests {
         await setup.connect(profile: profile)
         #expect(setup.state == .ready)
         #expect(system.calls == ["discover", "preflight", "status"])
+    }
+
+    @Test(arguments: [DesktopIntegrationStatus.missing, .needsRepair])
+    func healthyExistingBridgeSavesSetupWithoutRestarting(status: DesktopIntegrationStatus) async {
+        let system = SetupSystemFixture()
+        system.status = status
+        var checked: [Int32] = []
+        let setup = DesktopSetupCoordinator(system: system) { pid, _ in checked.append(pid); return true }
+        await setup.connect(profile: profile)
+        #expect(setup.state == .ready)
+        #expect(checked == [10, 10])
+        #expect(system.calls == ["discover", "preflight", "status", "install"])
+    }
+
+    @Test(arguments: [false, true])
+    func changedProcessDuringInstallationRequiresRestartApproval(approvesRestart: Bool) async {
+        let system = SetupSystemFixture()
+        system.pidAfterInstall = 11
+        system.approvesRestart = approvesRestart
+        let setup = DesktopSetupCoordinator(system: system) { pid, _ in pid == 10 || pid == 20 }
+        await setup.connect(profile: profile)
+        #expect(setup.state == (approvesRestart ? .ready : .restartRequired))
+        #expect(system.calls == ["discover", "preflight", "status", "install", "approve"]
+            + (approvesRestart ? ["install", "quit", "launch"] : []))
+        #expect(system.pid == (approvesRestart ? 20 : 11))
     }
 
     @Test func ordinaryReopenVerifiesNewProcessWithoutInstallingOrRestarting() async {
@@ -73,7 +98,7 @@ struct DesktopSetupTests {
         system.status = status
         await setup.refresh(profile: profile)
         #expect(!setup.state.isReady)
-        #expect(checks == 1)
+        #expect(checks == 2)
     }
 
     @Test func failedInstallationLeavesRunningDesktopUntouched() async {
@@ -82,7 +107,7 @@ struct DesktopSetupTests {
         let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
         await setup.connect(profile: profile)
         #expect(setup.state == .failed("Fixture installation failure"))
-        #expect(system.calls == ["discover", "preflight", "status", "approve", "install"])
+        #expect(system.calls == ["discover", "preflight", "status", "install"])
         #expect(system.pid == 10)
     }
 
@@ -137,7 +162,7 @@ struct DesktopSetupTests {
     @Test func failedGracefulQuitDoesNotLaunchAnotherDesktop() async {
         let system = SetupSystemFixture()
         system.quitError = true
-        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        let setup = DesktopSetupCoordinator(system: system) { pid, _ in pid == 20 }
         await setup.connect(profile: profile)
         #expect(!setup.state.isReady)
         #expect(!system.calls.contains("launch"))
@@ -311,6 +336,7 @@ private final class SetupSystemFixture: DesktopSetupSystem {
     var quitError = false
     var status: DesktopIntegrationStatus = .missing
     var installError = false
+    var pidAfterInstall: Int32?
     var removeError = false
     var discoveryError = false
     let installation = DesktopInstallation(application: URL(fileURLWithPath: "/fixture/Codex.app"),
@@ -334,6 +360,7 @@ private final class SetupSystemFixture: DesktopSetupSystem {
         calls.append("install")
         if installError { throw DesktopSetupError.message("Fixture installation failure") }
         status = .installed
+        if let pidAfterInstall { pid = pidAfterInstall }
     }
     func removeIntegration() async throws {
         calls.append("remove")

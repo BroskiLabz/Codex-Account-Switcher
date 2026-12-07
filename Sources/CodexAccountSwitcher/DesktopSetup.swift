@@ -117,10 +117,17 @@ final class DesktopSetupCoordinator {
             try await system.preflight(target)
             installation = target
             let status = try await system.integrationStatus(target)
-            if status == .installed, let pid = system.runningPID(target),
+            if let pid = system.runningPID(target),
                (try? await readiness(pid, profile)) == true, system.runningPID(target) == pid {
-                state = .ready
-                return
+                if status == .installed { state = .ready; return }
+                try Task.checkCancellation()
+                try await system.installIntegration(target)
+                try Task.checkCancellation()
+                if system.runningPID(target) == pid,
+                   (try? await readiness(pid, profile)) == true, system.runningPID(target) == pid {
+                    state = .ready
+                    return
+                }
             }
             if system.runningPID(target) != nil {
                 guard system.approveRestart(recovery: false) else { state = .restartRequired; return }
