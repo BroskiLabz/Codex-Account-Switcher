@@ -23,13 +23,14 @@ struct DesktopInstallation: Equatable, Sendable {
 }
 
 enum DesktopConnectionState: Equatable {
-    case restartRequired, connecting, ready, failed(String)
+    case restartRequired, waitingForCodex, connecting, ready, failed(String)
 
     var isReady: Bool { self == .ready }
     var isConnecting: Bool { self == .connecting }
     var message: String {
         switch self {
         case .restartRequired: "Restart Codex to connect automatic account switching."
+        case .waitingForCodex: "Setup saved. Open Codex normally to connect."
         case .connecting: "Connecting to Codex…"
         case .ready: "Connected. Automatic switching can run when enabled."
         case let .failed(message): message
@@ -40,6 +41,10 @@ enum DesktopConnectionState: Equatable {
 enum DesktopSetupError: LocalizedError {
     case message(String)
     var errorDescription: String? { if case let .message(value) = self { value } else { nil } }
+}
+
+enum DesktopIntegrationStatus: Equatable {
+    case missing, installed, needsRepair
 }
 
 enum DesktopRuntimeReadiness {
@@ -74,10 +79,13 @@ enum DesktopRuntimeReadiness {
 protocol DesktopSetupSystem {
     func discover(selectedApplication: URL?) throws -> DesktopInstallation
     func preflight(_ installation: DesktopInstallation) async throws
+    func integrationStatus(_ installation: DesktopInstallation) async throws -> DesktopIntegrationStatus
+    func installIntegration(_ installation: DesktopInstallation) async throws
+    func removeIntegration() async throws
     func runningPID(_ installation: DesktopInstallation) -> Int32?
     func approveRestart(recovery: Bool) -> Bool
     func quit(_ installation: DesktopInstallation) async throws
-    func launch(_ installation: DesktopInstallation, connected: Bool) async throws -> Int32
+    func launch(_ installation: DesktopInstallation) async throws -> Int32
 }
 
 @MainActor
@@ -108,12 +116,21 @@ final class DesktopSetupCoordinator {
             let target = try system.discover(selectedApplication: selectedApplication)
             try await system.preflight(target)
             installation = target
+            let status = try await system.integrationStatus(target)
+            if status == .installed, let pid = system.runningPID(target),
+               (try? await readiness(pid, profile)) == true, system.runningPID(target) == pid {
+                state = .ready
+                return
+            }
             if system.runningPID(target) != nil {
                 guard system.approveRestart(recovery: false) else { state = .restartRequired; return }
-                try await system.quit(target)
             }
             try Task.checkCancellation()
-            let pid = try await system.launch(target, connected: true)
+            try await system.installIntegration(target)
+            try Task.checkCancellation()
+            if system.runningPID(target) != nil { try await system.quit(target) }
+            try Task.checkCancellation()
+            let pid = try await system.launch(target)
             let clock = ContinuousClock()
             let deadline = clock.now.advanced(by: timeout)
             repeat {
@@ -139,7 +156,13 @@ final class DesktopSetupCoordinator {
         let checkedGeneration = generation
         do {
             let target = try installation ?? system.discover(selectedApplication: nil)
-            guard let pid = system.runningPID(target) else { state = .restartRequired; return }
+            let status = try await system.integrationStatus(target)
+            guard generation == checkedGeneration else { return }
+            guard status == .installed else {
+                state = status == .missing ? .restartRequired : .failed("The automatic-switching setup needs repair. Run setup again before switching accounts.")
+                return
+            }
+            guard let pid = system.runningPID(target) else { state = .waitingForCodex; return }
             installation = target
             let ready = try await readiness(pid, profile)
             guard generation == checkedGeneration else { return }
@@ -148,7 +171,7 @@ final class DesktopSetupCoordinator {
             else if state.isReady { state = .restartRequired }
         } catch {
             guard generation == checkedGeneration else { return }
-            if state.isReady { state = .failed("The Codex connection was lost. Automatic switching is paused.") }
+            state = .failed(error.localizedDescription)
         }
     }
 
@@ -157,12 +180,20 @@ final class DesktopSetupCoordinator {
         generation += 1
         state = .connecting
         do {
-            let target = try installation ?? system.discover(selectedApplication: nil)
-            if system.runningPID(target) != nil {
+            let target = installation ?? (try? system.discover(selectedApplication: nil))
+            if let target, system.runningPID(target) != nil {
                 guard system.approveRestart(recovery: true) else { state = .restartRequired; return }
-                try await system.quit(target)
             }
-            _ = try await system.launch(target, connected: false)
+            try Task.checkCancellation()
+            try await system.removeIntegration()
+            guard let target else {
+                state = .failed("Setup was removed. Codex could not be found; open it normally or choose its installed application.")
+                return
+            }
+            try Task.checkCancellation()
+            if system.runningPID(target) != nil { try await system.quit(target) }
+            try Task.checkCancellation()
+            _ = try await system.launch(target)
             state = .restartRequired
         } catch { state = .failed(error.localizedDescription) }
     }
@@ -170,6 +201,18 @@ final class DesktopSetupCoordinator {
 
 @MainActor
 struct LiveDesktopSetupSystem: DesktopSetupSystem {
+    private let integration = DesktopIntegration()
+
+    func integrationStatus(_ installation: DesktopInstallation) async throws -> DesktopIntegrationStatus {
+        try await integration.status(installation)
+    }
+
+    func installIntegration(_ installation: DesktopInstallation) async throws {
+        try await integration.install(installation)
+    }
+
+    func removeIntegration() async throws { try await integration.remove() }
+
     func discover(selectedApplication: URL?) throws -> DesktopInstallation {
         if let selectedApplication { return try DesktopInstallation.find(in: [selectedApplication]) }
         let workspace = NSWorkspace.shared
@@ -216,22 +259,8 @@ struct LiveDesktopSetupSystem: DesktopSetupSystem {
         try await DesktopQuitWaiter().wait { await MainActor.run { runningPID(installation) != nil } }
     }
 
-    func launch(_ installation: DesktopInstallation, connected: Bool) async throws -> Int32 {
+    func launch(_ installation: DesktopInstallation) async throws -> Int32 {
         let configuration = NSWorkspace.OpenConfiguration()
-        if connected {
-            let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appending(path: "Codex Automatic Account Switcher/bridge", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let launcher = support.appending(path: "codex")
-            var script = try String(contentsOf: LiveRuntimeConnection.helper, encoding: .utf8)
-            guard let firstLine = script.firstIndex(of: "\n") else { throw CodexClientError.malformedResponse }
-            script.replaceSubrange(script.startIndex..<firstLine, with: "#!/usr/bin/python3")
-            try Data(script.utf8).write(to: launcher, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
-            configuration.environment = ["CODEX_CLI_PATH": launcher.path, "CODEX_SWITCHER_REAL_CLI": installation.executable.path]
-        } else {
-            configuration.environment = ["CODEX_CLI_PATH": installation.executable.path]
-        }
         let application = try await NSWorkspace.shared.openApplication(at: installation.application, configuration: configuration)
         return application.processIdentifier
     }

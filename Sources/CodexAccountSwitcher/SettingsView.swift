@@ -103,19 +103,19 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !model.connectionReady {
-                    Button("Set up automatic switching…") { Task { await model.connectCodex() } }
+                    Button(model.connectionState == .waitingForCodex ? "Open Codex" : "Set up automatic switching…") { Task { await model.connectCodex() } }
                         .buttonStyle(.bordered)
                         .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
                     HStack {
                         Button("Choose Codex…") { Task { await model.chooseCodexApplication() } }
-                        if case .failed = model.connectionState {
-                            Button("Open Codex normally") { Task { await model.openCodexNormally() } }
-                        }
                     }
                     .buttonStyle(.link)
                     .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
                 }
-                Text("Setup may ask you to restart Codex once. Finish running tasks first. Later account switches keep Codex open.")
+                Button("Remove automatic-switching setup…") { Task { await model.openCodexNormally() } }
+                    .buttonStyle(.link)
+                    .disabled(model.connectionState.isConnecting || model.isMutating || model.isAddingAccount)
+                Text("Set up once, then reopen Codex normally. Initial setup may request one restart; later account switches keep Codex open. Turning off automatic switching keeps the setup installed.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

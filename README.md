@@ -16,13 +16,17 @@ The app appears in the menu bar. Local builds are ad-hoc signed, without an auto
 ## First connection
 
 1. Quit any other account switcher. In **Manage**, register the current account and add another account using browser sign-in.
-2. In **Settings**, enable **Automatically switch accounts** or choose **Set up automatic switching…**. Setup validates the installed application, engine, and the Python interpreter used by the connection helper.
+2. In **Settings**, enable **Automatically switch accounts** or choose **Set up automatic switching…** once. Setup validates the installed application, engine, and Python interpreter, then saves a private launcher and a per-user macOS launch agent.
 3. If Codex is running, a native **Restart Codex** / **Later** prompt appears. Finish active tasks before approving. The app requests a normal quit and waits; it never force-quits Desktop. Choosing **Later** preserves the preference while automatic switching remains paused.
 4. Wait for **Connected**. This requires a supported, initialized local runtime belonging to the launched Desktop process, the same credential home, and the same person/workspace as the registered account. Opening an application alone does not mark the connection ready.
 
-Choose **Choose Codex…** if automatic discovery cannot find a renamed or custom installation. If connection fails, **Open Codex normally** offers a graceful restart without the bridge. Setup does not change the user's global model-provider configuration or force Desktop cloud hosts into local transport.
+Choose **Choose Codex…** if automatic discovery cannot find a renamed or custom installation. **Remove automatic-switching setup…** removes the owned launch agent and launcher and restores the previous native launch override, with a graceful restart when Codex is running. It also works if Codex has been removed. Turning off **Automatically switch accounts** pauses switching while keeping setup installed.
 
-The saved automatic-switching preference and effective connection are separate. After a normal Desktop relaunch, the app pauses switching until it verifies the connection again. Setup can be repeated when required. A lost connection or unconfirmed runtime account suspends automation; the Settings status explains this.
+After setup, quit and reopen Codex normally from Finder, the Dock, or Launch Services. No setup button or additional restart is needed: the switcher verifies the new process automatically. When Codex is closed, Settings shows **Setup saved. Open Codex normally to connect.** Keep the companion running for account monitoring and automatic handoffs; its **Launch at login** setting is separate from the persistent Codex integration.
+
+The agent applies the single `CODEX_CLI_PATH` override to the macOS GUI launch environment at login. It refuses a foreign custom override; setup and removal also preserve changed files and overrides. Empty overrides are treated as unset. Early login window restoration can precede the agent; if that restored process is unconnected, quit and reopen Codex normally. Setup does not change model-provider configuration, force Desktop cloud hosts into local transport, edit shell profiles, or modify the Codex application bundle.
+
+The saved automation preference and effective connection remain separate. A lost connection or unconfirmed runtime account suspends automation. Moving Codex requires choosing its new installation; an unsupported engine update opens the native engine without switching until support is verified. The private launcher does not depend on the companion app's original location.
 
 If a handoff leaves the running account unconfirmed, finish any remaining work and use **Set up automatic switching…** to request **Restart Codex** again. Recovery may require every previous connected local engine to exit before a new connection can replace the abandoned transaction. Automation resumes only after the new connection verifies the account.
 

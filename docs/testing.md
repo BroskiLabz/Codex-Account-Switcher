@@ -11,6 +11,8 @@ node --test scripts/tests/*.test.mjs
 
 The Swift suites cover account persistence, quota decisions, credential transactions, subprocess transport, macOS setup state, and UI layout. The Python suite uses isolated fixtures. Release configuration tests check the supported version sources and CI packaging surface; omitted upstream Windows and website projects are not test dependencies.
 
+Persistent setup tests use temporary files and an injected launchctl runner. They cover repeated installation, ordinary process reopen, owned removal without Codex installed, custom-override conflicts, changed files, activation rollback, permissions, and generated launcher PID/native fallback behavior. They never register the production launch agent, change the real `CODEX_CLI_PATH`, or restart Desktop. A separate disposable marker application establishes macOS GUI launch-environment inheritance; that proof does not establish login-restoration ordering or real-account handoff.
+
 The native integration check needs a compatible installed Codex engine:
 
 ```sh

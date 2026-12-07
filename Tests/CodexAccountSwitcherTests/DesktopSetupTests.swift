@@ -14,7 +14,7 @@ struct DesktopSetupTests {
         let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
         await setup.connect(profile: profile)
         #expect(setup.state == .restartRequired)
-        #expect(system.calls == ["discover", "preflight", "approve"])
+        #expect(system.calls == ["discover", "preflight", "status", "approve"])
         #expect(system.pid == 10)
     }
 
@@ -38,7 +38,72 @@ struct DesktopSetupTests {
         await setup.connect(profile: profile)
         #expect(setup.state == .ready)
         #expect(checked == [20])
-        #expect(system.calls == ["discover", "preflight", "approve", "quit", "launch-connected"])
+        #expect(system.calls == ["discover", "preflight", "status", "approve", "install", "quit", "launch"])
+    }
+
+    @Test func installedAndConnectedSetupDoesNotAskForAnotherRestart() async {
+        let system = SetupSystemFixture()
+        system.status = .installed
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        await setup.connect(profile: profile)
+        #expect(setup.state == .ready)
+        #expect(system.calls == ["discover", "preflight", "status"])
+    }
+
+    @Test func ordinaryReopenVerifiesNewProcessWithoutInstallingOrRestarting() async {
+        let system = SetupSystemFixture()
+        let setup = DesktopSetupCoordinator(system: system) { pid, _ in pid == system.pid }
+        await setup.connect(profile: profile)
+        system.pid = nil
+        await setup.refresh(profile: profile)
+        #expect(!setup.state.isReady)
+        system.pid = 30
+        system.calls = []
+        await setup.refresh(profile: profile)
+        #expect(setup.state == .ready)
+        #expect(system.calls == ["status"])
+    }
+
+    @Test(arguments: [DesktopIntegrationStatus.missing, .needsRepair])
+    func removedOrObsoleteSetupCannotRemainReady(status: DesktopIntegrationStatus) async {
+        let system = SetupSystemFixture()
+        var checks = 0
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in checks += 1; return true }
+        await setup.connect(profile: profile)
+        system.status = status
+        await setup.refresh(profile: profile)
+        #expect(!setup.state.isReady)
+        #expect(checks == 1)
+    }
+
+    @Test func failedInstallationLeavesRunningDesktopUntouched() async {
+        let system = SetupSystemFixture()
+        system.installError = true
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        await setup.connect(profile: profile)
+        #expect(setup.state == .failed("Fixture installation failure"))
+        #expect(system.calls == ["discover", "preflight", "status", "approve", "install"])
+        #expect(system.pid == 10)
+    }
+
+    @Test func removalWorksEvenWhenTheApplicationCanNoLongerBeDiscovered() async {
+        let system = SetupSystemFixture()
+        system.discoveryError = true
+        system.status = .installed
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        await setup.openNormally()
+        #expect(system.status == .missing)
+        #expect(system.calls == ["discover", "remove"])
+        #expect(!setup.state.isReady)
+    }
+
+    @Test func failedRemovalDoesNotQuitOrLaunchCodex() async {
+        let system = SetupSystemFixture()
+        system.removeError = true
+        let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
+        await setup.openNormally()
+        #expect(system.calls == ["discover", "approve-recovery", "remove"])
+        #expect(system.pid == 10)
     }
 
     @Test func appLaunchWithoutReadinessTimesOutAndCanRecoverNormally() async {
@@ -49,7 +114,7 @@ struct DesktopSetupTests {
         guard case .failed = setup.state else { Issue.record("Expected connection timeout"); return }
         await setup.openNormally()
         #expect(setup.state == .restartRequired)
-        #expect(system.calls.suffix(3) == ["approve-recovery", "quit", "launch-normal"])
+        #expect(system.calls.suffix(4) == ["approve-recovery", "remove", "quit", "launch"])
     }
 
     @Test func readinessErrorsNeverLeaveReadyAndClosedDesktopPausesConnection() async {
@@ -66,7 +131,7 @@ struct DesktopSetupTests {
         #expect(setup.state.isReady)
         system.pid = nil
         await setup.refresh(profile: profile)
-        #expect(setup.state == .restartRequired)
+        #expect(setup.state == .waitingForCodex)
     }
 
     @Test func failedGracefulQuitDoesNotLaunchAnotherDesktop() async {
@@ -75,7 +140,7 @@ struct DesktopSetupTests {
         let setup = DesktopSetupCoordinator(system: system) { _, _ in true }
         await setup.connect(profile: profile)
         #expect(!setup.state.isReady)
-        #expect(!system.calls.contains("launch-connected"))
+        #expect(!system.calls.contains("launch"))
         #expect(system.pid == 10)
     }
 
@@ -128,6 +193,7 @@ struct DesktopSetupTests {
 
     @Test func olderReadinessCannotOverrideAConnectingSetup() async {
         let system = SetupSystemFixture()
+        system.status = .installed
         var checks: [CheckedContinuation<Bool, Never>] = []
         let setup = DesktopSetupCoordinator(system: system) { _, _ in
             await withCheckedContinuation { checks.append($0) }
@@ -243,15 +309,37 @@ private final class SetupSystemFixture: DesktopSetupSystem {
     var approvesRestart = true
     var preflightError = false
     var quitError = false
+    var status: DesktopIntegrationStatus = .missing
+    var installError = false
+    var removeError = false
+    var discoveryError = false
     let installation = DesktopInstallation(application: URL(fileURLWithPath: "/fixture/Codex.app"),
         executable: URL(fileURLWithPath: "/fixture/Codex.app/codex"))
 
-    func discover(selectedApplication: URL?) throws -> DesktopInstallation { calls.append("discover"); return installation }
+    func discover(selectedApplication: URL?) throws -> DesktopInstallation {
+        calls.append("discover")
+        if discoveryError { throw DesktopSetupError.message("Fixture application missing") }
+        return installation
+    }
     func preflight(_ installation: DesktopInstallation) async throws {
         calls.append("preflight")
         if preflightError { throw DesktopSetupError.message("Fixture preflight failure") }
     }
     func runningPID(_ installation: DesktopInstallation) -> Int32? { pid }
+    func integrationStatus(_ installation: DesktopInstallation) async throws -> DesktopIntegrationStatus {
+        calls.append("status")
+        return status
+    }
+    func installIntegration(_ installation: DesktopInstallation) async throws {
+        calls.append("install")
+        if installError { throw DesktopSetupError.message("Fixture installation failure") }
+        status = .installed
+    }
+    func removeIntegration() async throws {
+        calls.append("remove")
+        if removeError { throw DesktopSetupError.message("Fixture removal failure") }
+        status = .missing
+    }
     func approveRestart(recovery: Bool) -> Bool {
         calls.append(recovery ? "approve-recovery" : "approve")
         return approvesRestart
@@ -261,8 +349,8 @@ private final class SetupSystemFixture: DesktopSetupSystem {
         if quitError { throw DesktopSetupError.message("Fixture refused to quit") }
         pid = nil
     }
-    func launch(_ installation: DesktopInstallation, connected: Bool) async throws -> Int32 {
-        calls.append(connected ? "launch-connected" : "launch-normal")
+    func launch(_ installation: DesktopInstallation) async throws -> Int32 {
+        calls.append("launch")
         pid = 20
         return 20
     }
