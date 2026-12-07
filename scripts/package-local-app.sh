@@ -6,8 +6,13 @@ SCRIPT_DIR=${0:A:h}
 PROJECT_DIR=${SCRIPT_DIR:h}
 RESOURCE_BUNDLE="CodexAccountSwitcher_CodexAccountSwitcher.bundle"
 APP_ICON="$PROJECT_DIR/assets/AppIcon.icns"
-APP_VERSION=${RELEASE_VERSION:-0.2.3}
+APP_VERSION=${RELEASE_VERSION:-0.3.0}
 CODESIGN_IDENTITY=${CODESIGN_IDENTITY:--}
+
+if [[ ! "$APP_VERSION" =~ '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ]]; then
+    echo "RELEASE_VERSION must be <major>.<minor>.<patch>." >&2
+    exit 1
+fi
 
 cd "$PROJECT_DIR"
 BUILD_ARGUMENTS=(-c release)
@@ -18,8 +23,13 @@ if [[ -n "${SWIFT_BUILD_ARCH:-}" ]]; then
     BUILD_ARGUMENTS+=(--arch "$SWIFT_BUILD_ARCH")
 fi
 
-swift build "${BUILD_ARGUMENTS[@]}"
+swift build "${BUILD_ARGUMENTS[@]}" >&2
 BUILD_DIR=$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)
+BUILD_DIR=${BUILD_DIR:A}
+if [[ "$BUILD_DIR" != "$PROJECT_DIR/.build/"* || ! -f "$BUILD_DIR/CodexAccountSwitcher" || ! -d "$BUILD_DIR/$RESOURCE_BUNDLE" ]]; then
+    echo "Expected app build outputs under $PROJECT_DIR/.build." >&2
+    exit 1
+fi
 APP_DIR="$BUILD_DIR/Codex Automatic Account Switcher.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -48,11 +58,12 @@ cp "$PROJECT_DIR/LICENSE" "$RESOURCES_DIR/LICENSE.txt"
 /usr/bin/plutil -insert LSMinimumSystemVersion -string 14.0 "$CONTENTS_DIR/Info.plist"
 /usr/bin/plutil -insert LSUIElement -bool true "$CONTENTS_DIR/Info.plist"
 /usr/bin/plutil -insert NSHighResolutionCapable -bool true "$CONTENTS_DIR/Info.plist"
+/usr/bin/plutil -insert NSHumanReadableCopyright -string "Copyright © 2026 BroskiLabz. Distributed under the MIT License; see LICENSE.txt for attribution." "$CONTENTS_DIR/Info.plist"
 if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
-    codesign --force --deep --sign - "$APP_DIR"
+    codesign --force --deep --sign - "$APP_DIR" >&2
 else
-    codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP_DIR"
+    codesign --force --deep --options runtime --timestamp --sign "$CODESIGN_IDENTITY" "$APP_DIR" >&2
 fi
-codesign --verify --deep --strict "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR" >&2
 
 echo "$APP_DIR"
