@@ -23,10 +23,16 @@ if [[ -n "${SWIFT_BUILD_ARCH:-}" ]]; then
     BUILD_ARGUMENTS+=(--arch "$SWIFT_BUILD_ARCH")
 fi
 
-swift build "${BUILD_ARGUMENTS[@]}" >&2
 BUILD_DIR=$(swift build "${BUILD_ARGUMENTS[@]}" --show-bin-path)
 BUILD_DIR=${BUILD_DIR:A}
-if [[ "$BUILD_DIR" != "$PROJECT_DIR/.build/"* || ! -f "$BUILD_DIR/CodexAccountSwitcher" || ! -d "$BUILD_DIR/$RESOURCE_BUNDLE" ]]; then
+if [[ "$BUILD_DIR" != "$PROJECT_DIR/.build/"* ]]; then
+    echo "Expected app build outputs under $PROJECT_DIR/.build." >&2
+    exit 1
+fi
+# Recreate the resource bundle so removed resources cannot ship from a cached build.
+rm -rf "$BUILD_DIR/$RESOURCE_BUNDLE"
+swift build "${BUILD_ARGUMENTS[@]}" >&2
+if [[ ! -f "$BUILD_DIR/CodexAccountSwitcher" || ! -d "$BUILD_DIR/$RESOURCE_BUNDLE" ]]; then
     echo "Expected app build outputs under $PROJECT_DIR/.build." >&2
     exit 1
 fi
