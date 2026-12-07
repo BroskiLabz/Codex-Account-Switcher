@@ -9,3 +9,5 @@ Core credential files and runtime memory are separate state. A successful transa
 Current protocol `prepare / select / release` lacks transaction identity and cancellation semantics. Runtime owner proposes the smallest corrected contract; Principal arbitrates with Core/App consumers before integration.
 
 Execution: runtime architecture experiment and core integrity work are critical paths. App/release cleanup runs independently; final app integration depends on runtime readiness contract and core indeterminate-state behavior.
+
+- Setup and preflight commands share DesktopSetupCommand (in DesktopIntegration.swift): synchronous background Process lifecycle, nonblocking output drain, monotonic timeout, bounded child cleanup and cancellation. Installer rollback retains ownership guards and completes uncancelled.

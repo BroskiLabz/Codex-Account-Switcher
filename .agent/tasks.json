@@ -186,6 +186,79 @@
       "progress": "Full Swift233/23suites, release3, ordinary-launch fixture, generated native MCP checks and signed package passed. Actual persistent Codex install/reopen and login/reboot were not executed; user activation is documented.",
       "local_gate": "PASS",
       "target_gate": "NOT_PERFORMED"
+    },
+    {
+      "id": "CONNECT-1",
+      "title": "Fix persistent setup process hang",
+      "owner": "connection_hang_fix",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [],
+      "worktree": "/Users/pernavjain/.codex/worktrees/connecting-fix/codex_account_switcher",
+      "scope": [
+        "DesktopIntegration.swift",
+        "DesktopIntegrationTests.swift"
+      ],
+      "gate": "Actual runner completes status/output; timeout bounded; targeted regressions pass",
+      "evidence": "Read-only running app sample blocked at DesktopIntegration.swift:323 waitUntilExit despite child gone; launch environment unset/job absent",
+      "progress": "47 focused tests/2 suites pass; bounded shared runner and uncancelled guarded rollback independently accepted.",
+      "worker_commit": "ec0a60a394fa389865e61dc4faf4ac5c597a1286c0c2332dc1ce218a5a0ad285",
+      "integrated_commit": "31a2909"
+    },
+    {
+      "id": "CONNECT-2",
+      "title": "Independently reproduce and verify real process runner",
+      "owner": "connection_hang_probe",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [],
+      "scope": [
+        "ignored isolated probe scripts/logs"
+      ],
+      "gate": "Old failure reproduced with external bound; proposed runner passes real process probes without live mutations",
+      "progress": "Actual corrected helper probes pass; default5s timeout returns5.116s with child gone. Repeated read-only launchctl, output/status, large stdout, launch error, continuous stdout and cancellation verified."
+    },
+    {
+      "id": "CONNECT-3",
+      "title": "Review partial setup recovery and integration",
+      "owner": "connection_recovery_review",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [],
+      "scope": [
+        "read-only coordinator/integration/security review"
+      ],
+      "gate": "No false Ready; partial receipts repair safely; no changed ownership semantics",
+      "progress": "Final source and rollback delta independently accepted; 47-test focused log directly inspected. No ownership/Ready/identity changes."
+    },
+    {
+      "id": "CONNECT-I",
+      "title": "Integrate, package and verify connection recovery fix",
+      "owner": "principal",
+      "state": "merged",
+      "priority": 0,
+      "depends_on": [
+        "CONNECT-1",
+        "CONNECT-2",
+        "CONNECT-3"
+      ],
+      "gate": "Independent review, affected tests, real launchctl read-only verification and signed app build pass; live target acceptance separately recorded",
+      "progress": "31a2909 integrated; independent review, full244-test Swift suite, signed package, 35 code/data section comparison and diff check pass. Companion still runs old code: desktop-control selection timed out; no native restart or production mutation.",
+      "local_gate": "passed",
+      "target_gate": "not_performed"
+    },
+    {
+      "id": "CONNECT-T",
+      "owner": "principal",
+      "state": "blocked",
+      "priority": 0,
+      "depends_on": [
+        "CONNECT-I"
+      ],
+      "title": "Confirm installed companion recovery and Desktop Ready",
+      "gate": "Reopen updated companion, retry owned setup repair, verify real bridge Ready after any approved restart",
+      "blocker": "Desktop control cannot select menu-bar companion (two timeouts; inventory omits it). Existing process requires user quit/reopen. No alternate UI automation used.",
+      "next_action": "Quit and reopen only the companion, then retry Setup; retain receipt and accounts."
     }
   ]
 }

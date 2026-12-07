@@ -13,3 +13,5 @@
 - LIVE-B16: Actual Desktop initializes without the optional initialized notification. The bridge must recognize only a matching successful initialize reply with valid version metadata. Existing fixtures always sent the notification and hid a real readiness failure. Native notification-free regression reproduced and fixed it.
 
 - LIVE-B17: The stdio wrapper changes the native child's immediate parent, invalidating CODEX_MCP_PARENT_PID. Matching native source and a three-way native transport probe confirmed that truthful parent re-advertisement restores the bound MCP path without changing socket ownership or weakening authorization.
+
+- Exercise real OS command runners: mocked launchctl tests missed a post-exit Foundation waitUntilExit hang. Keep Process lifecycle off Swift task thread hops; drain output while running and bound timeout/cancellation cleanup. Cancellation-aware operations need awaited uncancelled ownership-checked rollback.
