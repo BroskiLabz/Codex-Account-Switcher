@@ -631,12 +631,18 @@ open class AccountController {
         refreshWeeklyUsage()
     }
 
+    public func setAutomaticSwitchUsageWindow(_ window: StatusBarUsageWindow) async throws {
+        try await enqueueThrowingSettingsUpdate { $0.automaticSwitchUsageWindow = window }
+        refreshWeeklyUsage()
+    }
+
     private func considerAutomaticSwitch() {
         guard settings.automaticSwitchingEnabled, activeIdentityConfirmed, runtimeIdentityConfirmed,
               !isMutating, !isAddingAccount, automaticSwitchTask == nil,
               lastAutomaticAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true,
               let targetID = AutomaticSwitchPolicy.target(accounts: accounts, activeID: activeAccountID,
-                  freshUsage: freshUsage, threshold: settings.automaticSwitchThreshold) else { return }
+                  freshUsage: freshUsage, threshold: settings.automaticSwitchThreshold,
+                  window: settings.automaticSwitchUsageWindow) else { return }
         // Failed handoffs must not create a refresh/switch loop.
         lastAutomaticAttempt = Date()
         automaticSwitchStatus = "Waiting between requests to switch accounts…"

@@ -106,6 +106,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var popoverAccountRows: PopoverAccountRows
     public var lowUsageThreshold: Int?
     public var automaticSwitchingEnabled: Bool
+    public var automaticSwitchUsageWindow: StatusBarUsageWindow
     public var automaticSwitchThreshold: Int
 
     public static let lowUsageThresholdRange = 1...99
@@ -126,6 +127,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         popoverAccountRows: PopoverAccountRows = .three,
         lowUsageThreshold: Int? = nil,
         automaticSwitchingEnabled: Bool = false,
+        automaticSwitchUsageWindow: StatusBarUsageWindow = .fiveHour,
         automaticSwitchThreshold: Int = 3
     ) {
         self.language = language
@@ -136,6 +138,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.popoverAccountRows = popoverAccountRows
         self.lowUsageThreshold = lowUsageThreshold
         self.automaticSwitchingEnabled = automaticSwitchingEnabled
+        self.automaticSwitchUsageWindow = automaticSwitchUsageWindow
         self.automaticSwitchThreshold = automaticSwitchThreshold
     }
 
@@ -163,6 +166,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         ) ?? .three
         lowUsageThreshold = try container.decodeIfPresent(Int.self, forKey: .lowUsageThreshold)
         automaticSwitchingEnabled = try container.decodeIfPresent(Bool.self, forKey: .automaticSwitchingEnabled) ?? false
+        automaticSwitchUsageWindow = try container.decodeIfPresent(
+            StatusBarUsageWindow.self, forKey: .automaticSwitchUsageWindow
+        ) ?? .fiveHour
         automaticSwitchThreshold = try container.decodeIfPresent(Int.self, forKey: .automaticSwitchThreshold) ?? 3
         guard Self.lowUsageThresholdRange.contains(automaticSwitchThreshold) else {
             throw DecodingError.dataCorruptedError(forKey: .automaticSwitchThreshold, in: container,

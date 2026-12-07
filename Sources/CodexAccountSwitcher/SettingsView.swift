@@ -131,6 +131,24 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
+                    Text("Quota window")
+                    Spacer()
+                    Picker("Automatic switching quota window", selection: Binding(
+                        get: { model.settings.automaticSwitchUsageWindow },
+                        set: { window in Task {
+                            do { try await model.setAutomaticSwitchUsageWindow(window) }
+                            catch { model.reportError(error) }
+                        } }
+                    )) {
+                        Text("5-hour").tag(StatusBarUsageWindow.fiveHour)
+                        Text("Weekly").tag(StatusBarUsageWindow.weekly)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    .accessibilityLabel("Automatic switching quota window")
+                }
+                HStack {
                     Text("Switch below remaining")
                     Spacer()
                     Picker("Remaining quota threshold", selection: Binding(
@@ -145,7 +163,7 @@ struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                Text(model.automaticSwitchStatus ?? "Checks both reported quota windows. Connected tasks wait between requests while the account changes.")
+                Text(model.automaticSwitchStatus ?? "Checks the selected \(model.settings.automaticSwitchUsageWindow == .fiveHour ? "5-hour" : "weekly") quota window. Connected tasks wait between requests while the account changes.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

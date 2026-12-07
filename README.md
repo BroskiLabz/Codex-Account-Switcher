@@ -28,8 +28,8 @@ If a handoff leaves the running account unconfirmed, finish any remaining work a
 
 ## Switching behavior
 
-- The default threshold is **3% remaining**, configurable from 1–99%. Decisions use raw percentages: 2.9% triggers, exactly 3% does not.
-- Fresh successful readings are required for both the current account and a replacement. The limiting reported quota window determines eligibility. Failed or cached readings cannot choose an account.
+- The default threshold is **3% remaining**, configurable from 1–99%. Choose **5-hour** (the default) or **Weekly** above the threshold, independently of the menu-bar display. Decisions use the selected window's raw percentages: 2.9% triggers, exactly 3% does not.
+- Fresh successful readings of the selected window are required for both the current account and a replacement. A replacement must meet the selected threshold and have no exhausted or invalid reported window. Failed or cached readings cannot choose an account.
 - Existing model requests finish before handoff. The engine waits between requests while its account is selected and verified, then prepares a fresh request with the replacement account. Completed tools are not replayed and the engine is not restarted during a switch.
 - No eligible account means the current account stays selected. This application cannot create additional quota.
 - Credential or runtime uncertainty suspends switching. Recovery must confirm the account before automation resumes.

@@ -20,7 +20,7 @@ Runtime and saved-file identity remain separate state. A live socket or an unres
 
 ## Quota and storage
 
-Threshold decisions use fresh successful readings and unrounded remaining percentages, defaulting to 3%. A replacement must have sufficient quota across its reported windows. Cached display values are not selection evidence.
+Threshold decisions use fresh successful readings and unrounded remaining percentages in the selected five-hour (default) or weekly window, defaulting to 3%. A replacement must meet the selected window's threshold and have no exhausted or invalid reported window. Cached display values are not selection evidence.
 
 Profiles are stored separately from the upstream app with private permissions. Active-account quota and reset operations use the canonical active Codex home; inactive accounts use their profile homes. Synchronization compares refresh timestamps and the last synchronized credential digest, preserving both copies when ordering is ambiguous. Credential installation compares the active bytes again under the cooperating writer and native auth locks. These locks are released before model-boundary waits or native account RPCs. The current active Codex credential is shared, so concurrent independent credential managers are unsupported.
 
