@@ -105,6 +105,35 @@
       ],
       "title": "Detached production-service live handoff and restoration harness",
       "progress": "Compiled and syntheticself-check/dryrunPASS. Explicitexecute notrun; requirespost-restarthealthandprivateconfig."
+    },
+    {
+      "id": "TWIN-1",
+      "owner": "threshold_window_impl",
+      "state": "merged",
+      "priority": 1,
+      "depends_on": [],
+      "title": "Select five-hour or weekly automatic threshold window",
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-threshold/codex_account_switcher",
+      "acceptance": [
+        "Small selector immediately above percentage threshold",
+        "Saved setting defaults to five-hour for old settings",
+        "Trigger and replacement ranking use the selected raw quota only",
+        "Missing selected quota does not silently substitute another window",
+        "Replacement with any explicitly exhausted reported quota remains ineligible",
+        "Settings persistence, controller integration and screenshot99 regression tests pass",
+        "Independent review and rebuilt app signature verify"
+      ],
+      "scope": [
+        "Models.swift",
+        "AutomaticSwitchPolicy.swift",
+        "AccountController.swift",
+        "SettingsView.swift",
+        "AutomaticSwitchTests.swift",
+        "README.md"
+      ],
+      "worker_commit": "c2259fc",
+      "integrated_commit": "65d7636",
+      "progress": "Selector/logic/settings integrated; independent review accepted;211 Swift tests/22suites passed;releaseappbuiltandsignatureverified. Companionnotrestarted."
     }
   ]
 }
