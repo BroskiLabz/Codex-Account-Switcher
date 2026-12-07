@@ -117,24 +117,27 @@ struct DesktopIntegration {
             let originalError = error
             guard changedFiles || changedJob else { throw originalError }
             do {
-                try validatePaths()
-                guard try files.indices.allSatisfy({ index in
-                    let current = try contents(files[index])
-                    return current == nil || current == replacements[index] || current == originals[index]
-                }) else { throw conflict() }
-                if try await isLoaded() {
-                    guard try contents(agent) == agentBytes else { throw conflict() }
-                    try await command(["bootout", "\(domain)/\(Self.label)"])
-                }
-                if try await environmentValue() == launcher.path { try await restoreEnvironment(currentValue) }
-                for (index, file) in files.enumerated() {
+                // Cleanup must finish even when the installing task was cancelled.
+                try await Task {
                     try validatePaths()
-                    let current = try contents(file), original = originals[index]
-                    guard current == nil || current == replacements[index] || current == original else { throw conflict() }
-                    if let original { try write(original, to: file, permissions: file == launcher ? 0o700 : 0o600) }
-                    else if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-                }
-                if wasLoaded { try await command(["bootstrap", domain, agent.path]) }
+                    guard try files.indices.allSatisfy({ index in
+                        let current = try contents(files[index])
+                        return current == nil || current == replacements[index] || current == originals[index]
+                    }) else { throw conflict() }
+                    if try await isLoaded() {
+                        guard try contents(agent) == agentBytes else { throw conflict() }
+                        try await command(["bootout", "\(domain)/\(Self.label)"])
+                    }
+                    if try await environmentValue() == launcher.path { try await restoreEnvironment(currentValue) }
+                    for (index, file) in files.enumerated() {
+                        try validatePaths()
+                        let current = try contents(file), original = originals[index]
+                        guard current == nil || current == replacements[index] || current == original else { throw conflict() }
+                        if let original { try write(original, to: file, permissions: file == launcher ? 0o700 : 0o600) }
+                        else if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+                    }
+                    if wasLoaded { try await command(["bootstrap", domain, agent.path]) }
+                }.value
             } catch {
                 throw DesktopSetupError.message("Setup did not finish and cleanup needs attention. Automatic switching is paused; run setup again.")
             }
@@ -302,26 +305,85 @@ struct DesktopIntegration {
         .message("A custom Codex launch override or changed setup file is in use. It was left unchanged. Remove the custom override before running setup.")
     }
 
-    private static func runLaunchctl(_ arguments: [String]) async throws -> (status: Int32, output: String) {
-        try await Task.detached {
-            let process = Process(), output = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            process.arguments = arguments
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
+    static func runLaunchctl(_ arguments: [String]) async throws -> (status: Int32, output: String) {
+        do { return try await DesktopSetupCommand.run(URL(fileURLWithPath: "/bin/launchctl"), arguments: arguments) }
+        catch DesktopSetupCommand.Failure.timedOut {
+            throw DesktopSetupError.message("The macOS setup operation timed out.")
+        }
+    }
+}
+
+enum DesktopSetupCommand {
+    enum Failure: Error { case timedOut }
+
+    private final class Cancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() { lock.lock(); defer { lock.unlock() }; cancelled = true }
+        func check() throws {
+            lock.lock(); defer { lock.unlock() }
+            if cancelled { throw CancellationError() }
+        }
+    }
+
+    static func run(_ executable: URL, arguments: [String], timeout: Duration = .seconds(5)) async throws -> (status: Int32, output: String) {
+        let cancellation = Cancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result { try execute(executable, arguments: arguments, timeout: timeout, cancellation: cancellation) })
+                }
+            }
+        } onCancel: { cancellation.cancel() }
+    }
+
+    private static func execute(_ executable: URL, arguments: [String], timeout: Duration, cancellation: Cancellation) throws -> (status: Int32, output: String) {
+        try cancellation.check()
+        let process = Process(), output = Pipe()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        defer {
+            try? output.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+        }
+        let descriptor = output.fileHandleForReading.fileDescriptor
+        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) != -1 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var bytes = Data(), buffer = [UInt8](repeating: 0, count: 65_536)
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        do {
             try process.run()
-            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-            while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            while true {
+                try cancellation.check()
+                guard ContinuousClock.now < deadline else { throw Failure.timedOut }
+                let running = process.isRunning
+                let count = read(descriptor, &buffer, buffer.count)
+                if count > 0 { bytes.append(buffer, count: count) }
+                else if count < 0 {
+                    if errno == EINTR { continue }
+                    guard errno == EAGAIN else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                }
+                if !running, count <= 0 {
+                    // waitUntilExit polls a thread's run loop and can hang after an async thread hop.
+                    return (process.terminationStatus, String(decoding: bytes, as: UTF8.self))
+                }
+                if count <= 0 { Thread.sleep(forTimeInterval: 0.01) }
+            }
+        } catch {
             if process.isRunning {
                 process.terminate()
-                try await Task.sleep(for: .milliseconds(100))
+                var stopDeadline = ContinuousClock.now.advanced(by: .milliseconds(100))
+                while process.isRunning, ContinuousClock.now < stopDeadline { Thread.sleep(forTimeInterval: 0.005) }
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                process.waitUntilExit()
-                throw DesktopSetupError.message("The macOS setup operation timed out.")
+                stopDeadline = ContinuousClock.now.advanced(by: .milliseconds(100))
+                while process.isRunning, ContinuousClock.now < stopDeadline { Thread.sleep(forTimeInterval: 0.005) }
+                guard !process.isRunning else {
+                    throw DesktopSetupError.message("A macOS setup operation could not be stopped. Try setup again.")
+                }
             }
-            process.waitUntilExit()
-            return (process.terminationStatus, String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
-        }.value
+            throw error
+        }
     }
 }

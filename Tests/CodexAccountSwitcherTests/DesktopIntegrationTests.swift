@@ -4,6 +4,96 @@ import Testing
 
 @MainActor
 struct DesktopIntegrationTests {
+    @Test func defaultRunnerRepeatedlyReadsAnAbsentEnvironmentWithoutHanging() async throws {
+        let key = "CODEX_SWITCHER_TEST_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let start = ContinuousClock.now
+        for _ in 0..<30 {
+            let result = try await DesktopIntegration.runLaunchctl(["getenv", key])
+            #expect(result.status == 0)
+            #expect(result.output.isEmpty)
+            await Task.yield()
+        }
+        #expect(start.duration(to: .now) < .seconds(5))
+    }
+
+    @Test func runnerPreservesOutputStatusAndDiscardsStandardError() async throws {
+        let result = try await DesktopSetupCommand.run(URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'fixture output\\n'; printf 'private stderr' >&2; exit 23"])
+        #expect(result.status == 23)
+        #expect(result.output == "fixture output\n")
+        let empty = try await DesktopSetupCommand.run(URL(fileURLWithPath: "/usr/bin/true"), arguments: [])
+        #expect(empty.status == 0)
+        #expect(empty.output.isEmpty)
+    }
+
+    @Test func runnerDrainsOutputLargerThanThePipeBuffer() async throws {
+        let result = try await DesktopSetupCommand.run(URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-c", "import sys; sys.stdout.write('x' * 1048576)"])
+        #expect(result.status == 0)
+        #expect(result.output == String(repeating: "x", count: 1_048_576))
+    }
+
+    @Test func runnerDoesNotWaitForInheritedOutputAfterTheOwnedChildExits() async throws {
+        let start = ContinuousClock.now
+        let result = try await DesktopSetupCommand.run(URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "sleep 0.5 & printf done"])
+        #expect(result.status == 0)
+        #expect(result.output == "done")
+        #expect(start.duration(to: .now) < .milliseconds(400))
+    }
+
+    @Test func runnerLaunchFailureReturnsWithoutWaiting() async {
+        await #expect(throws: (any Error).self) {
+            try await DesktopSetupCommand.run(URL(fileURLWithPath: "/nonexistent/codex-switcher-test"), arguments: [])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func runnerTimesOutAndReapsATermResistantChild(continuousOutput: Bool) async throws {
+        let fixture = try IntegrationFixture()
+        defer { fixture.removeFiles() }
+        let pidFile = fixture.root.appending(path: "child.pid")
+        let loop = continuousOutput ? "while True: os.write(1, b'x' * 65536)" : "time.sleep(30)"
+        let script = "import os, pathlib, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n\(loop)"
+        let start = ContinuousClock.now
+        await #expect(throws: DesktopSetupCommand.Failure.self) {
+            try await DesktopSetupCommand.run(URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, pidFile.path], timeout: .milliseconds(300))
+        }
+        #expect(start.duration(to: .now) < .seconds(2))
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8)))
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
+    @Test func runnerCancellationStopsItsOwnedChildBeforeReturning() async throws {
+        let fixture = try IntegrationFixture()
+        defer { fixture.removeFiles() }
+        let pidFile = fixture.root.appending(path: "child.pid")
+        let script = "import os, pathlib, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(30)"
+        let operation = Task {
+            try await DesktopSetupCommand.run(URL(fileURLWithPath: "/usr/bin/python3"), arguments: ["-c", script, pidFile.path])
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: pidFile.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        operation.cancel()
+        await #expect(throws: CancellationError.self) { try await operation.value }
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8)))
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
+    @Test func runnerCancelledBeforeStartingDoesNotLaunchAChild() async throws {
+        let fixture = try IntegrationFixture()
+        defer { fixture.removeFiles() }
+        let marker = fixture.root.appending(path: "must-not-exist")
+        let operation = Task {
+            try await DesktopSetupCommand.run(URL(fileURLWithPath: "/usr/bin/touch"), arguments: [marker.path])
+        }
+        operation.cancel()
+        await #expect(throws: CancellationError.self) { try await operation.value }
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+
     @Test(arguments: [false, true])
     func installIsIdempotentAndRemovalRestoresTheOriginalNativeOverride(previousNative: Bool) async throws {
         let fixture = try IntegrationFixture()
@@ -72,6 +162,26 @@ struct DesktopIntegrationTests {
         #expect(try await integration.status(fixture.installation) == .installed)
     }
 
+    @Test(arguments: [false, true])
+    func cancelledActivationFinishesGuardedRollback(previousNative: Bool) async throws {
+        let fixture = try IntegrationFixture()
+        defer { fixture.removeFiles() }
+        fixture.environment = previousNative ? fixture.installation.executable.path : nil
+        fixture.beforeCommand = { arguments in
+            try Task.checkCancellation()
+            if arguments[0] == "bootstrap" {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try Task.checkCancellation()
+            }
+        }
+        let operation = Task { try await fixture.integration().install(fixture.installation) }
+        await #expect(throws: CancellationError.self) { try await operation.value }
+        #expect(fixture.environment == (previousNative ? fixture.installation.executable.path : nil))
+        #expect(!fixture.loaded)
+        #expect(!FileManager.default.fileExists(atPath: fixture.agent.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.appending(path: "installation.json").path))
+    }
+
     @Test func missingOwnedFilesCanBeRepairedAndMissingNativeDoesNotPreventRemoval() async throws {
         let fixture = try IntegrationFixture()
         defer { fixture.removeFiles() }
@@ -86,6 +196,21 @@ struct DesktopIntegrationTests {
         try await integration.remove()
         #expect(fixture.environment == nil)
         #expect(!fixture.loaded)
+    }
+
+    @Test func intactFilesWithNoEnvironmentOrJobCanBeRepaired() async throws {
+        let fixture = try IntegrationFixture()
+        defer { fixture.removeFiles() }
+        fixture.environment = fixture.installation.executable.path
+        let integration = fixture.integration()
+        try await integration.install(fixture.installation)
+        fixture.environment = nil
+        fixture.loaded = false
+        #expect(try await integration.status(fixture.installation) == .needsRepair)
+        try await integration.install(fixture.installation)
+        #expect(try await integration.status(fixture.installation) == .installed)
+        try await integration.remove()
+        #expect(fixture.environment == fixture.installation.executable.path)
     }
 
     @Test func movingTheNativeInstallationKeepsTheOriginalRestorationBaseline() async throws {

@@ -273,29 +273,17 @@ struct LiveDesktopSetupSystem: DesktopSetupSystem {
     }
 
     private static func output(_ executable: URL, arguments: [String]) async throws -> String {
-        try await Task.detached {
-            let process = Process(), output = Pipe()
-            process.executableURL = executable
-            process.arguments = arguments
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            do { try process.run() }
-            catch { throw DesktopSetupError.message("A required Codex connection component could not start. Check that Python 3.9 or later and Codex are installed.") }
-            let deadline = Date().addingTimeInterval(5)
-            while process.isRunning, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-            if process.isRunning {
-                process.terminate()
-                try await Task.sleep(for: .milliseconds(100))
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                process.waitUntilExit()
-                throw DesktopSetupError.message("The Codex connection preflight timed out. Codex was left unchanged.")
-            }
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                throw DesktopSetupError.message("The Codex connection preflight failed. Check Python and Codex before trying again.")
-            }
-            return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        }.value
+        let result: (status: Int32, output: String)
+        do { result = try await DesktopSetupCommand.run(executable, arguments: arguments) }
+        catch is CancellationError { throw CancellationError() }
+        catch DesktopSetupCommand.Failure.timedOut {
+            throw DesktopSetupError.message("The Codex connection preflight timed out. Codex was left unchanged.")
+        } catch {
+            throw DesktopSetupError.message("A required Codex connection component could not start. Check that Python 3.9 or later and Codex are installed.")
+        }
+        guard result.status == 0 else {
+            throw DesktopSetupError.message("The Codex connection preflight failed. Check Python and Codex before trying again.")
+        }
+        return result.output
     }
 }

@@ -8,6 +8,19 @@ struct DesktopSetupTests {
     private let profile = AccountProfile(id: UUID(), displayName: "Fixture", email: "fixture@example.test",
         accountID: "workspace-A", createdAt: Date())
 
+    @Test func livePreflightUsesTheBoundedRunnerForRealCommands() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "desktop-preflight-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executable = root.appending(path: "native-codex")
+        try Data("#!/bin/sh\nprintf 'codex-cli 0.174.0-alpha.17\\n'\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let installation = DesktopInstallation(application: root.appending(path: "Codex.app"), executable: executable)
+        for _ in 0..<10 { try await LiveDesktopSetupSystem().preflight(installation) }
+        try Data("#!/bin/sh\nexit 23\n".utf8).write(to: executable)
+        await #expect(throws: DesktopSetupError.self) { try await LiveDesktopSetupSystem().preflight(installation) }
+    }
+
     @Test func laterDoesNotQuitOrLaunchAndLeavesRestartRequired() async {
         let system = SetupSystemFixture()
         system.approvesRestart = false
