@@ -7,139 +7,210 @@ import Testing
 struct BackgroundPollingAndSettingsTests {
     @Test func slowUsageReadAcrossPollTicksContinuesPollingWithoutOverlap() async throws {
         let fixture = try PollingFixture()
-        defer { fixture.clean() }
-        try fixture.writeActiveCredential()
+        try await fixture.withCleanup {
+            try fixture.writeActiveCredential()
 
-        await fixture.client.blockNextRead()
-        await fixture.model.start()
-        #expect(!fixture.model.settings.autoResetEnabled)
+            await fixture.client.blockNextRead()
+            await fixture.model.start()
+            #expect(!fixture.model.settings.autoResetEnabled)
 
-        await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(70))
-        await fixture.client.waitForReadStart(count: 1)
+            await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(70))
+            try await fixture.waitFor("read #1 to start") { await fixture.client.readCount >= 1 }
 
-        // Multiple poll ticks elapse while read #1 is still running; max concurrent reads stays 1.
-        try await Task.sleep(for: .milliseconds(250))
-        #expect(await fixture.client.readCount == 1)
-        #expect(await fixture.client.maxConcurrentReads == 1)
+            // Multiple poll ticks elapse while read #1 is still running; max concurrent reads stays 1.
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(await fixture.client.readCount == 1)
+            #expect(await fixture.client.maxConcurrentReads == 1)
 
-        // Calling startBackgroundUsageRefresh again retains a single polling loop.
-        await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(70))
-        await fixture.client.releaseBlockedReads()
+            // Calling startBackgroundUsageRefresh again retains a single polling loop.
+            await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(70))
+            await fixture.client.releaseBlockedReads()
 
-        await fixture.client.waitForReadStart(count: 2)
-        #expect(await fixture.client.maxConcurrentReads == 1)
+            try await fixture.waitFor("read #2 to start") { await fixture.client.readCount >= 2 }
+            #expect(await fixture.client.maxConcurrentReads == 1)
 
-        fixture.model.stopBackgroundUsageRefresh()
-        await fixture.model.waitForWeeklyUsageRefresh()
-        let countAfterStop = await fixture.client.readCount
-        try await Task.sleep(for: .milliseconds(220))
-        #expect(await fixture.client.readCount == countAfterStop)
+            fixture.model.stopBackgroundUsageRefresh()
+            try await fixture.waitForWeeklyUsageRefresh("background polling stop")
+            let countAfterStop = await fixture.client.readCount
+            try await Task.sleep(for: .milliseconds(220))
+            #expect(await fixture.client.readCount == countAfterStop)
+        }
     }
 
     @Test func stoppingBackgroundRefreshDuringStartPreventsZombiePolling() async throws {
         let fixture = try PollingFixture()
-        defer { fixture.clean() }
+        try await fixture.withCleanup {
+            let oldProfile = AccountProfile(
+                id: UUID(),
+                displayName: "Old",
+                email: "old@example.test",
+                accountID: "old-account",
+                createdAt: Date()
+            )
+            let oldHome = try await fixture.store.createProfileDirectory(id: oldProfile.id)
+            try TestAuthFixture.authJSON(accountID: "old-account", email: "old@example.test", accessToken: "v1")
+                .write(to: oldHome.appendingPathComponent("auth.json"))
+            try await fixture.store.addProfile(oldProfile)
+            try await fixture.store.commitActiveAccountID(oldProfile.id)
 
-        let oldProfile = AccountProfile(
-            id: UUID(),
-            displayName: "Old",
-            email: "old@example.test",
-            accountID: "old-account",
-            createdAt: Date()
-        )
-        let oldHome = try await fixture.store.createProfileDirectory(id: oldProfile.id)
-        try TestAuthFixture.authJSON(accountID: "old-account", email: "old@example.test", accessToken: "v1")
-            .write(to: oldHome.appendingPathComponent("auth.json"))
-        try await fixture.store.addProfile(oldProfile)
-        try await fixture.store.commitActiveAccountID(oldProfile.id)
+            // Updated active credential bytes trigger `syncActiveIdentity` -> `stopUsageSession`, letting us pause inside `start()`.
+            try TestAuthFixture.authJSON(accountID: "old-account", email: "old@example.test", accessToken: "v2")
+                .write(to: fixture.active.appendingPathComponent("auth.json"))
+            await fixture.client.blockNextStopSession()
 
-        // Updated active credential bytes trigger `syncActiveIdentity` -> `stopUsageSession`, letting us pause inside `start()`.
-        try TestAuthFixture.authJSON(accountID: "old-account", email: "old@example.test", accessToken: "v2")
-            .write(to: fixture.active.appendingPathComponent("auth.json"))
-        await fixture.client.blockNextStopSession()
+            var startCompleted = false
+            let startTask = Task {
+                await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(50))
+                startCompleted = true
+            }
+            defer { startTask.cancel() }
+            try await fixture.waitFor("stopUsageSession to start") { await fixture.client.stopStarted }
+            fixture.model.stopBackgroundUsageRefresh()
+            await fixture.client.releaseBlockedStopSession()
+            try await fixture.waitFor("background polling start to finish") { startCompleted }
 
-        let startTask = Task {
-            await fixture.model.startBackgroundUsageRefresh(every: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(180))
+            #expect(await fixture.client.readCount == 0)
         }
-        await fixture.client.waitForStopSessionStart()
-        fixture.model.stopBackgroundUsageRefresh()
-        await fixture.client.releaseBlockedStopSession()
-        await startTask.value
-
-        try await Task.sleep(for: .milliseconds(180))
-        #expect(await fixture.client.readCount == 0)
     }
 
     @Test func autoResetCheckpointCollidingWithBusyRefreshCatchesUpAndConsumesOnce() async throws {
         let fixture = try PollingFixture()
-        defer {
-            fixture.model.stopBackgroundUsageRefresh()
-            fixture.clean()
+        try await fixture.withCleanup {
+            try fixture.writeActiveCredential()
+
+            // Enable auto-reset first, then put the 10-minute checkpoint ~2s ahead so setup finishes before the deadline.
+            await fixture.model.start()
+            await fixture.model.setAutoResetEnabled(true)
+            try await fixture.waitForWeeklyUsageRefresh("initial auto-reset refresh")
+            let checkpointAt = Date().addingTimeInterval(2.0)
+            await fixture.client.setResetExpiry(checkpointAt.addingTimeInterval(600))
+            await fixture.model.startBackgroundUsageRefresh(every: .seconds(60))
+            try await fixture.waitForWeeklyUsageRefresh("checkpoint setup refresh")
+            let readsBeforeBusyWindow = await fixture.client.readCount
+            #expect(await fixture.client.consumeCalls == 0)
+
+            // Start a gated manual refresh before the checkpoint arrives so the checkpoint hits an in-flight read.
+            await fixture.client.blockNextRead()
+            fixture.model.refreshWeeklyUsage()
+            try await fixture.waitFor("manual refresh to block") {
+                let reads = await fixture.client.readCount
+                let blocked = await fixture.client.blockedReadCount
+                return reads >= readsBeforeBusyWindow + 1 && blocked == 1
+            }
+            try #require(checkpointAt > Date(), "Checkpoint elapsed before the manual refresh was blocked.")
+
+            // Wait past the checkpoint deadline while the refresh is still blocked.
+            let waitSeconds = max(0.25, checkpointAt.timeIntervalSinceNow + 0.25)
+            try await Task.sleep(for: .seconds(waitSeconds))
+            #expect(await fixture.client.consumeCalls == 0)
+
+            await fixture.client.releaseBlockedReads()
+            try await fixture.waitFor("reset credit consumption") { await fixture.client.consumeCalls >= 1 }
+            try await fixture.waitForWeeklyUsageRefresh("post-checkpoint refresh")
+
+            #expect(await fixture.client.consumeCalls == 1)
+            #expect(fixture.model.visibleError == nil)
         }
-        try fixture.writeActiveCredential()
+    }
 
-        // Enable auto-reset first, then put the 10-minute checkpoint ~2s ahead so setup finishes before the deadline.
-        await fixture.model.start()
-        await fixture.model.setAutoResetEnabled(true)
-        await fixture.model.waitForWeeklyUsageRefresh()
-        let checkpointAt = Date().addingTimeInterval(2.0)
-        await fixture.client.setResetExpiry(checkpointAt.addingTimeInterval(600))
-        await fixture.model.startBackgroundUsageRefresh(every: .seconds(60))
-        await fixture.model.waitForWeeklyUsageRefresh()
-        let readsBeforeBusyWindow = await fixture.client.readCount
-        #expect(await fixture.client.consumeCalls == 0)
-
-        // Start a gated manual refresh before the checkpoint arrives so the checkpoint hits an in-flight read.
-        await fixture.client.blockNextRead()
-        fixture.model.refreshWeeklyUsage()
-        await fixture.client.waitForReadStart(count: readsBeforeBusyWindow + 1)
-
-        // Wait past the checkpoint deadline while the refresh is still blocked.
-        let waitSeconds = max(0.25, checkpointAt.timeIntervalSinceNow + 0.25)
-        try await Task.sleep(for: .seconds(waitSeconds))
-        #expect(await fixture.client.consumeCalls == 0)
-
-        await fixture.client.releaseBlockedReads()
-        await fixture.client.waitForConsumeCalls(atLeast: 1)
-        await fixture.model.waitForWeeklyUsageRefresh()
-
-        #expect(await fixture.client.consumeCalls == 1)
-        #expect(fixture.model.visibleError == nil)
+    @Test func pollingWaitsTimeOutWithDiagnosticsAndRespectCancellation() async throws {
+        let fixture = try PollingFixture()
+        try await fixture.withCleanup {
+            do {
+                try await fixture.waitFor("missing read", timeout: .milliseconds(20)) { false }
+                Issue.record("A missing event must time out.")
+            } catch let error as PollingWaitError {
+                #expect(error.description.contains("missing read"))
+                #expect(error.description.contains("reads=0, activeReads=0, blockedReads=0, consumes=0"))
+                #expect(error.description.contains("isMutating=false"))
+            }
+            var waiting = false
+            let waiter = Task { try await fixture.waitFor("cancelled wait") { waiting = true; return false } }
+            try await fixture.waitFor("cancellation probe to start") { waiting }
+            waiter.cancel()
+            do {
+                try await waiter.value
+                Issue.record("A cancelled wait must throw.")
+            } catch is CancellationError {}
+        }
     }
 
     @Test func concurrentSettingsUpdatesSerializeAndSurfaceWriteFailures() async throws {
         let fixture = try PollingFixture()
-        defer { fixture.clean() }
-        await fixture.model.start()
+        try await fixture.withCleanup {
+            await fixture.model.start()
 
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await fixture.model.setLanguage(.italian) }
-            group.addTask { await fixture.model.setShowsMenuBarPercentage(false) }
-            group.addTask { await fixture.model.setShowsFiveHourUsage(true) }
-            group.addTask { await fixture.model.setStatusBarUsageWindow(.weekly) }
-            group.addTask { await fixture.model.setAutoResetEnabled(true) }
-            group.addTask { await fixture.model.setPopoverAccountRows(.eight) }
-            group.addTask { try? await fixture.model.setLowUsageThreshold(25) }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await fixture.model.setLanguage(.italian) }
+                group.addTask { await fixture.model.setShowsMenuBarPercentage(false) }
+                group.addTask { await fixture.model.setShowsFiveHourUsage(true) }
+                group.addTask { await fixture.model.setStatusBarUsageWindow(.weekly) }
+                group.addTask { await fixture.model.setAutoResetEnabled(true) }
+                group.addTask { await fixture.model.setPopoverAccountRows(.eight) }
+                group.addTask { try? await fixture.model.setLowUsageThreshold(25) }
+            }
+
+            let reloaded = AccountStore(baseURL: fixture.storeURL, activeHomeURL: fixture.active)
+            let persisted = try await reloaded.loadSettings()
+            #expect(persisted.language == .italian)
+            #expect(persisted.showsMenuBarPercentage == false)
+            #expect(persisted.showsFiveHourUsage == true)
+            #expect(persisted.statusBarUsageWindow == .weekly)
+            #expect(persisted.autoResetEnabled == true)
+            #expect(persisted.popoverAccountRows == .eight)
+            #expect(persisted.lowUsageThreshold == 25)
+            #expect(fixture.model.visibleError == nil)
+
+            // Replace `settings.json` with a directory so writing fails and surfaces an error.
+            let settingsURL = fixture.storeURL.appendingPathComponent("settings.json")
+            try FileManager.default.removeItem(at: settingsURL)
+            try FileManager.default.createDirectory(at: settingsURL, withIntermediateDirectories: false)
+            await fixture.model.setLanguage(.english)
+            #expect(fixture.model.visibleError != nil)
+            #expect(fixture.model.snapshot(includeStrings: false).error != nil)
         }
+    }
 
-        let reloaded = AccountStore(baseURL: fixture.storeURL, activeHomeURL: fixture.active)
-        let persisted = try await reloaded.loadSettings()
-        #expect(persisted.language == .italian)
-        #expect(persisted.showsMenuBarPercentage == false)
-        #expect(persisted.showsFiveHourUsage == true)
-        #expect(persisted.statusBarUsageWindow == .weekly)
-        #expect(persisted.autoResetEnabled == true)
-        #expect(persisted.popoverAccountRows == .eight)
-        #expect(persisted.lowUsageThreshold == 25)
-        #expect(fixture.model.visibleError == nil)
+    @Test func pollingFixtureDrainsBlockedReadAfterTimeout() async throws {
+        let fixture = try PollingFixture()
+        do {
+            try await fixture.withCleanup {
+                try fixture.writeActiveCredential()
+                await fixture.client.blockNextRead()
+                await fixture.model.startBackgroundUsageRefresh(every: .seconds(60))
+                try await fixture.waitFor("gated cleanup probe") { await fixture.client.blockedReadCount == 1 }
+                try await fixture.waitFor("deliberate missing event", timeout: .milliseconds(20)) { false }
+            }
+            Issue.record("The missing event must fail before cleanup.")
+        } catch let error as PollingWaitError {
+            #expect(error.description.contains("deliberate missing event"))
+            #expect(error.description.contains("blockedReads=1"))
+        }
+        #expect(await fixture.client.activeReads == 0)
+        #expect(await fixture.client.blockedReadCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: fixture.root.path))
+    }
 
-        // Replace `settings.json` with a directory so writing fails and surfaces an error.
-        let settingsURL = fixture.storeURL.appendingPathComponent("settings.json")
-        try FileManager.default.removeItem(at: settingsURL)
-        try FileManager.default.createDirectory(at: settingsURL, withIntermediateDirectories: false)
-        await fixture.model.setLanguage(.english)
-        #expect(fixture.model.visibleError != nil)
-        #expect(fixture.model.snapshot(includeStrings: false).error != nil)
+    @Test func pollingFixtureDrainsBlockedReadAfterCancellation() async throws {
+        let fixture = try PollingFixture()
+        let running = Task {
+            try await fixture.withCleanup {
+                try fixture.writeActiveCredential()
+                await fixture.client.blockNextRead()
+                await fixture.model.startBackgroundUsageRefresh(every: .seconds(60))
+                try await fixture.waitFor("cancelled fixture body") { false }
+            }
+        }
+        try await fixture.waitFor("cancelled fixture read to block") { await fixture.client.blockedReadCount == 1 }
+        running.cancel()
+        do {
+            try await running.value
+            Issue.record("The cancelled fixture body must throw.")
+        } catch is CancellationError {}
+        #expect(await fixture.client.activeReads == 0)
+        #expect(await fixture.client.blockedReadCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: fixture.root.path))
     }
 
     @Test func hostInitializeSendsSingleSnapshotInSavedLanguageAndDeduplicatesStrings() async throws {
@@ -316,22 +387,61 @@ private struct PollingFixture {
         ).write(to: active.appendingPathComponent("auth.json"))
     }
 
-    func clean() { try? FileManager.default.removeItem(at: root) }
+    func waitFor(_ phase: String, timeout: Duration = .seconds(10), until ready: () async -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !(await ready()) {
+            try Task.checkCancellation()
+            guard clock.now < deadline else {
+                let state = await client.diagnostics
+                let log = (try? String(contentsOf: model.resetExpiryLogURL, encoding: .utf8)) ?? "<unavailable>"
+                throw PollingWaitError(description: "Timed out waiting for \(phase): \(state), accounts=\(model.accounts.count), isMutating=\(model.isMutating), error=\(String(describing: model.visibleError)), resetLog=\(log)")
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try Task.checkCancellation()
+    }
+
+    func waitForWeeklyUsageRefresh(_ phase: String) async throws {
+        var completed = false
+        // An unstructured observer lets a timeout return even if the controller task is stuck.
+        let observer = Task { await model.waitForWeeklyUsageRefresh(); completed = true }
+        defer { observer.cancel() }
+        try await waitFor(phase) { completed }
+    }
+
+    func withCleanup(_ body: () async throws -> Void) async throws {
+        do { try await body() }
+        catch { await clean(); throw error }
+        await clean()
+    }
+
+    func clean() async {
+        // Cleanup must drain the gates even when the test body was cancelled.
+        await Task {
+            model.stopBackgroundUsageRefresh()
+            await client.releaseBlockedReads()
+            await client.releaseBlockedStopSession()
+            do { try await waitForWeeklyUsageRefresh("fixture teardown") }
+            catch { Issue.record(error) }
+            try? FileManager.default.removeItem(at: root)
+        }.value
+    }
+}
+
+private struct PollingWaitError: Error, CustomStringConvertible {
+    let description: String
 }
 
 private actor GatedPollingClient: AccountClient {
     private(set) var readCount = 0
     private(set) var consumeCalls = 0
-    private var activeReads = 0
+    private(set) var activeReads = 0
+    private(set) var blockedReadCount = 0
     private(set) var maxConcurrentReads = 0
     private var shouldBlockRead = false
-    private var blockedReadContinuations: [CheckedContinuation<Void, Never>] = []
-    private var readWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
-    private var consumeWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
     private var shouldBlockStop = false
-    private var stopStarted = false
-    private var stopStartWaiters: [CheckedContinuation<Void, Never>] = []
-    private var stopReleaseContinuations: [CheckedContinuation<Void, Never>] = []
+    private(set) var stopStarted = false
     private var resetExpiry: Date?
     private var consumed = false
 
@@ -339,50 +449,17 @@ private actor GatedPollingClient: AccountClient {
     func blockNextStopSession() { shouldBlockStop = true }
     func setResetExpiry(_ date: Date) { resetExpiry = date }
 
-    func releaseBlockedReads() {
-        shouldBlockRead = false
-        let continuations = blockedReadContinuations
-        blockedReadContinuations.removeAll()
-        for continuation in continuations { continuation.resume() }
+    var diagnostics: String {
+        "reads=\(readCount), activeReads=\(activeReads), blockedReads=\(blockedReadCount), consumes=\(consumeCalls), stopStarted=\(stopStarted)"
     }
 
-    func releaseBlockedStopSession() {
-        shouldBlockStop = false
-        let continuations = stopReleaseContinuations
-        stopReleaseContinuations.removeAll()
-        for continuation in continuations { continuation.resume() }
-    }
-
-    func waitForReadStart(count: Int) async {
-        if readCount >= count { return }
-        await withCheckedContinuation { continuation in
-            readWaiters.append((count, continuation))
-        }
-    }
-
-    func waitForConsumeCalls(atLeast count: Int) async {
-        if consumeCalls >= count { return }
-        await withCheckedContinuation { continuation in
-            consumeWaiters.append((count, continuation))
-        }
-    }
-
-    func waitForStopSessionStart() async {
-        if stopStarted { return }
-        await withCheckedContinuation { continuation in
-            stopStartWaiters.append(continuation)
-        }
-    }
+    func releaseBlockedReads() { shouldBlockRead = false }
+    func releaseBlockedStopSession() { shouldBlockStop = false }
 
     func stopUsageSession(profileHome: URL) async throws {
         stopStarted = true
-        let waiters = stopStartWaiters
-        stopStartWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
-        if shouldBlockStop {
-            await withCheckedContinuation { continuation in
-                stopReleaseContinuations.append(continuation)
-            }
+        while shouldBlockStop {
+            try await Task.sleep(for: .milliseconds(10))
         }
     }
 
@@ -396,13 +473,11 @@ private actor GatedPollingClient: AccountClient {
         maxConcurrentReads = max(maxConcurrentReads, activeReads)
         defer { activeReads -= 1 }
 
-        let matchingWaiters = readWaiters.filter { readCount >= $0.target }
-        readWaiters.removeAll { readCount >= $0.target }
-        for waiter in matchingWaiters { waiter.continuation.resume() }
-
         if shouldBlockRead {
-            await withCheckedContinuation { continuation in
-                blockedReadContinuations.append(continuation)
+            blockedReadCount += 1
+            defer { blockedReadCount -= 1 }
+            while shouldBlockRead {
+                try await Task.sleep(for: .milliseconds(10))
             }
         }
 
@@ -420,9 +495,6 @@ private actor GatedPollingClient: AccountClient {
     func consumeResetCredit(profileHome: URL, creditID: String, idempotencyKey: String) async throws -> ResetCreditOutcome {
         consumeCalls += 1
         consumed = true
-        let matchingWaiters = consumeWaiters.filter { consumeCalls >= $0.target }
-        consumeWaiters.removeAll { consumeCalls >= $0.target }
-        for waiter in matchingWaiters { waiter.continuation.resume() }
         return .reset
     }
 
