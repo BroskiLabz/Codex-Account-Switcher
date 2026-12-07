@@ -37,6 +37,7 @@ if (tool === 'hdiutil') {
     executableMode: fs.statSync(path.join(app, 'Contents/MacOS/CodexAccountSwitcher')).mode & 0o777,
     resourceLink: fs.readlinkSync(path.join(resources, 'bridge-link')),
     license: fs.readFileSync(path.join(app, 'Contents/Resources/LICENSE.txt'), 'utf8'),
+    upstream: fs.readFileSync(path.join(app, 'Contents/Resources/UPSTREAM.md'), 'utf8'),
     temporaryMode: fs.statSync(path.dirname(stage)).mode & 0o777,
   }));
 }
@@ -56,6 +57,7 @@ function fixture(t) {
   }
   fs.writeFileSync(path.join(root, 'assets/AppIcon.icns'), 'fixture icon');
   fs.writeFileSync(path.join(root, 'LICENSE'), 'MIT attribution fixture');
+  fs.writeFileSync(path.join(root, 'UPSTREAM.md'), 'Upstream attribution fixture');
   fs.writeFileSync(path.join(root, '.env'), 'DO_NOT_PACKAGE');
   fs.writeFileSync(path.join(build, 'CodexAccountSwitcher'), 'fixture executable', { mode: 0o755 });
   const resources = path.join(build, resourceBundle);
@@ -101,7 +103,7 @@ test('DMG contains only the app and Applications shortcut, with a portable SHA-2
   assert.equal(result.stdout, `${dmg}\n${dmg}.sha256\n`);
   assert.deepEqual(JSON.parse(fs.readFileSync(dmg, 'utf8')), {
     entries: ['Applications', appName], applications: '/Applications', executableMode: 0o755,
-    resourceLink: 'codex_bridge.py', license: 'MIT attribution fixture', temporaryMode: 0o700,
+    resourceLink: 'codex_bridge.py', license: 'MIT attribution fixture', upstream: 'Upstream attribution fixture', temporaryMode: 0o700,
   });
   assert.match(execFileSync('/usr/bin/shasum', ['-a', '256', '-c', `${dmgName}.sha256`], { cwd: output, encoding: 'utf8' }), /OK/);
   const calls = f.calls();
