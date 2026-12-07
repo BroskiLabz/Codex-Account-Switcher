@@ -17,3 +17,5 @@
 - Exercise real OS command runners: mocked launchctl tests missed a post-exit Foundation waitUntilExit hang. Keep Process lifecycle off Swift task thread hops; drain output while running and bound timeout/cancellation cleanup. Cancellation-aware operations need awaited uncancelled ownership-checked rollback.
 
 - A changed SwiftPM resource list can leave an obsolete file in incremental bundle output. Release packaging must regenerate the exact known resource bundle and inspect the mounted image, not infer contents from Package.swift. Ad-hoc signature verification and Gatekeeper trust are separate: strict signature can pass while spctl correctly rejects.
+
+- A refresh-task completion helper may not be an idle barrier when completion spawns catch-up work. Collision tests should prove their blocked/future-checkpoint preconditions, bound event waits with state diagnostics, and await cancellation-safe gate drain before removing fixtures. Same-source successful CI does not prove why another run stalled.

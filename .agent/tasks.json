@@ -316,12 +316,17 @@
       "id": "REL-P",
       "title": "Publish macOS0.3.0 DMG/checksum",
       "owner": "principal",
-      "state": "running",
+      "state": "merged",
       "depends_on": [
         "REL-I"
       ],
       "gate": "Release tag points to verified commit; draft assets match local checksums; publish only reviewed package and verify download",
-      "progress": "Draft uploaded and exact download verified. Tagged CI passed. Test-only hardening5d9cb04 independently accepted; full247 Swift tests pass. Main hosted confirmation next; v0.3.0 tag and app artifact unchanged."
+      "progress": "Published public experimental prerelease v0.3.0 with DMG+checksum only. Tag CI and updated main hosted CI pass (247Swift/45Python/13Node). Public unauthenticated download is byte-identical to verified artifact; checksum passes. Tag and runtime bytes unchanged.",
+      "release_url": "https://github.com/BroskiLabz/Codex-Account-Switcher/releases/tag/v0.3.0",
+      "tag": "v0.3.0",
+      "source_commit": "eb041fc",
+      "hosted_ci_commit": "74f5cce",
+      "hosted_ci_url": "https://github.com/BroskiLabz/Codex-Account-Switcher/actions/runs/47767824156"
     },
     {
       "id": "REL-CI-F1",

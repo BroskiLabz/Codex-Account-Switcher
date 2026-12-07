@@ -1,5 +1,7 @@
 # macOS release 0.3.0
 
+Status: **PUBLISHED** as an experimental prerelease: [v0.3.0](https://github.com/BroskiLabz/Codex-Account-Switcher/releases/tag/v0.3.0). Public download and checksum verified; local and hosted checks passed.
+
 Publisher: BroskiLabz. App: Codex Automatic Account Switcher. User authorizes free ad-hoc Apple Silicon DMG with Applications shortcut and own-repository public GitHub release, with new sketch-based logo. No paid signing/notarization. Required upstream MIT notice remains legal attribution.
 
 ## DAG and gates
@@ -56,3 +58,13 @@ Worker `b7f4735` integrated as `5d9cb04`; only BackgroundPollingAndSettingsTests
 Independent final diff and logs accepted. Focused10tests passed3.380s; final committed collision8/8 repetitions passed2.317–2.335s with30s external watchdog, none triggered. Full supported Swift suite passed247tests/23suites in34.317s. This fixes test-harness liveness and diagnostics; the original hosted event trigger remains unproven and is not labelled runner-only.
 
 `git diff v0.3.0 -- Sources Package.swift scripts assets README.md docs LICENSE UPSTREAM.md .github` is empty. The frozen release tag and verified uploaded app/DMG remain unchanged. The post-tag commit hardens tests only, so no artifact rebuild or tag rewrite is warranted. Main hosted confirmation is required before publication.
+
+## Published release receipt
+
+GitHub release v0.3.0 is public (`isDraft=false`, `isPrerelease=true`), published2026-12-07. URL: https://github.com/BroskiLabz/Codex-Account-Switcher/releases/tag/v0.3.0 . Uploaded assets are only the Apple Silicon DMG (2,554,555bytes) and its115byte portable checksum; GitHub adds source archives automatically. No Windows installer or update feed was uploaded. Annotated tag remains frozen at eb041fc; main includes test-only hardening and engineering evidence.
+
+Updated hosted run47767824156 on main74f5cce passed every step: Swift247tests/23suites in34.748s, Python45tests in8.538s, Node13tests, package/signature/archive/upload checks. The prior stalled/cancelled run is disclosed in release notes; its exact trigger remains unproven. Successful tag CI47763761333 is retained as original source evidence.
+
+Unauthenticated public download from the final v0.3.0 URL passed byte/hash comparison with the independently reviewed local DMG. Public checksum download passed shasum -c. Verified SHA-256: `55d59080a3193b6f141640f71e5393ecad2b9fa33df698b7bc0f2c2e760ecdb5`. No release assets changed after validation. Mounted test volume was ejected cleanly. Main working tree is being finalized with this documentation-only receipt; no further product or test changes.
+
+Remaining limits are unchanged: free ad-hoc/unnotarized Gatekeeper approval, pinned native engine support, unperformed fresh-Mac/minimum-OS/login acceptance, no universal bug-free claim, and no OpenAI trademark permission determination. The release notes link the hosted checks and document requirements, installation and these limitations.
