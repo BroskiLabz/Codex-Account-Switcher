@@ -134,6 +134,58 @@
       "worker_commit": "c2259fc",
       "integrated_commit": "65d7636",
       "progress": "Selector/logic/settings integrated; independent review accepted;211 Swift tests/22suites passed;releaseappbuiltandsignatureverified. Companionnotrestarted."
+    },
+    {
+      "id": "PSET-A",
+      "owner": "persistent_architecture",
+      "state": "merged",
+      "depends_on": [],
+      "priority": 0,
+      "title": "Prove supported persistent normal-launch integration",
+      "gate": "Installed Desktop source and controlled evidence establish a persistent mechanism without signed-bundle changes or weakened authentication",
+      "progress": "Implementation and healthy-migration commits integrated; independent source review accepted; focused and full233-test Swift runs passed."
+    },
+    {
+      "id": "PSET-I",
+      "owner": "persistent_setup_impl",
+      "state": "merged",
+      "depends_on": [
+        "PSET-A"
+      ],
+      "priority": 0,
+      "title": "Persist one-time setup and integrate ownership/status/removal",
+      "worktree": "/Users/pernavjain/.codex/worktrees/switcher-persistent/codex_account_switcher",
+      "gate": "Normal relaunch inheritance, idempotence, prior-setting ownership, safe removal, setup/recovery tests and docs pass",
+      "progress": "Implementation and healthy-migration commits integrated; independent source review accepted; focused and full233-test Swift runs passed.",
+      "worker_commit": "23469a7",
+      "integrated_commit": "67f41dc"
+    },
+    {
+      "id": "PSET-Q",
+      "owner": "persistent_qa_review",
+      "state": "merged",
+      "depends_on": [
+        "PSET-A"
+      ],
+      "priority": 0,
+      "title": "Independent persistence threat model and ordinary-launch experiment",
+      "gate": "Controlled fixture proves ordinary launch path; independent review accepts config ownership and security boundaries",
+      "progress": "Implementation and healthy-migration commits integrated; independent source review accepted; focused and full233-test Swift runs passed."
+    },
+    {
+      "id": "PSET-V",
+      "owner": "principal",
+      "state": "merged",
+      "depends_on": [
+        "PSET-I",
+        "PSET-Q"
+      ],
+      "priority": 0,
+      "title": "Integrate, regress and package persistent setup",
+      "gate": "Full affected tests and signed package pass; actual-target vs fixture evidence explicitly separated",
+      "progress": "Full Swift233/23suites, release3, ordinary-launch fixture, generated native MCP checks and signed package passed. Actual persistent Codex install/reopen and login/reboot were not executed; user activation is documented.",
+      "local_gate": "PASS",
+      "target_gate": "NOT_PERFORMED"
     }
   ]
 }

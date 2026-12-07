@@ -23,3 +23,14 @@
 - The running helper still has the old code. The next manual action is **Set up automatic switching → Restart Codex** again. Existing approval remains valid. After the user continues, verify initialized/identityKnown/canSwitch and restored MCP tools before any real handoff.
 - The original account selection and active credential person/workspace are preserved. The private checkpoint and compiled production-service QA driver are under ignored `.gravitas/sessions/live-desktop-test`.
 - Execute the driver only after healthy readiness, with its explicit `--execute` flag and a fresh private configuration. It must run detached: a synchronous prepare inside an active chat tool call deadlocks its own request barrier. Never force recovery from an unknown lease or overwrite an external account change.
+
+# Persistent setup in progress
+
+- User reports one-time setup is lost on ordinary Codex reopen. Existing code only set NSWorkspace per-launch environment. New task PSET uses a guarded owned per-user LaunchAgent to apply one CODEX_CLI_PATH at login and private Python launcher/helper independent of companion bundle location. No real CODEX environment change or live restart is performed in feature tests.
+- Independent temp-marker LaunchServices experiments proved process-only env does not persist, launchd GUI env reaches ordinary fresh processes, and the applying agent can already have exited0. All temporary keys/jobs removed. Real Codex reopen and login/reboot remain separate unexecuted target gates.
+
+# Persistent setup local acceptance
+
+- PSET implementation `67f41dc` plus no-restart healthy migration `84cea7e` are integrated. Final full Swift233/23suites passed (two optional skipped), release3 checks passed, signed app rebuilt/verified. Independent source reviews accepted ownership/CAS/repair paths and migration.
+- Ordinary-launch fixture proof and exact generated-launcher native MCP binding proof passed. Production CODEX_CLI_PATH/LaunchAgent were not installed by tests; no live Codex restart or account change. User activates the new persistent mechanism via Setup once after reopening updated companion; healthy connected Desktop can migrate without restart. See reports/persistent-setup-verification.md.
+- Real Codex persistent install/reopen and logout/reboot remain unexecuted. Login restored-app ordering, moving Codex path and manually deleting the launcher remain explicit limits. No push was requested for this task.

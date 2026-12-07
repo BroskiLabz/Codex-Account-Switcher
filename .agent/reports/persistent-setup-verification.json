@@ -1,0 +1,79 @@
+{
+  "task": "PSET",
+  "code_commit": "84cea7e5eaa07f908c6082a8613541aa5243c1d506b07e81141ab36b41077035",
+  "baseline": "a44ebd7",
+  "branch": "fix/reliable-account-switching",
+  "implementation_commits": [
+    "67f41dc",
+    "84cea7e"
+  ],
+  "local_acceptance": "PASS",
+  "real_codex_persistent_install_reopen": "NOT_PERFORMED",
+  "logout_login_reboot": "NOT_PERFORMED",
+  "checks": {
+    "focused_install_and_setup": {
+      "passed": 34,
+      "suites": 2,
+      "log": "/tmp/persistent-final-targeted.log"
+    },
+    "focused_healthy_migration": {
+      "passed": 22,
+      "suites": 1,
+      "log": "/tmp/persistent-migration-targeted.log"
+    },
+    "full_swift": {
+      "passed_test_run": 233,
+      "suites": 23,
+      "optional_checks_skipped": 2,
+      "log": "/tmp/switcher-persistent-final-tests.log"
+    },
+    "release_configuration": {
+      "passed": 3
+    },
+    "ordinary_launch_fixture": {
+      "result": "PASS",
+      "fresh_pids": 10,
+      "production_codex_environment_changed": false,
+      "temporary_marker_and_agent_removed": true,
+      "applying_agent_exited_before_last_reopen": true
+    },
+    "generated_launcher_native_mcp": {
+      "result": "PASS",
+      "direct": "bound_transport",
+      "generated_launcher": "bound_transport",
+      "stale_parent": "fallback_transport",
+      "clean_native_exits": true
+    },
+    "independent_source_review": "ACCEPT 23469a7 + 4b79b5c; prior ownership and repair findings resolved",
+    "diff_check": "PASS",
+    "tracked_credential_pattern_scan": "no matches",
+    "package": {
+      "result": "PASS",
+      "path": "/Users/pernavjain/Documents/codex_account_switcher/.build/arm64-apple-macosx/release/Codex Automatic Account Switcher.app",
+      "signature": "verified ad-hoc --deep --strict",
+      "helper_matches_source": true,
+      "executable_sha256": "534b7e0de65baecdc86d4a451fd724d052edd6bef0c052d0b85939e96f2770b3"
+    }
+  },
+  "intentional_behavior": [
+    "Owned per-user GUI CODEX_CLI_PATH and guarded RunAtLoad apply",
+    "Private launcher and bridge copy survive companion move/exit",
+    "Healthy existing bridge can save persistence without restart",
+    "Normal reopen uses no per-launch environment",
+    "Ready requires installation integrity plus live PID/account identity",
+    "Explicit removal preserves custom overrides and later foreign file edits",
+    "Unsupported runtime or missing copied helper launches native without switching"
+  ],
+  "remaining_limits": [
+    "RunAtLoad does not guarantee ordering before login-restored applications",
+    "Moving Codex native app requires choosing/repairing its path",
+    "Deleting installed launcher manually can leave a dangling environment override requiring repair/removal",
+    "Companion must remain running for usage monitoring and automatic switching",
+    "Actual Codex persistent install/reopen and logout/reboot not executed"
+  ],
+  "live_desktop_restarted": false,
+  "production_launch_agent_loaded": false,
+  "pushed": false,
+  "production_launch_environment_modified": false,
+  "user_credentials_modified": false
+}
