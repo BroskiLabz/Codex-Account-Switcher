@@ -321,7 +321,33 @@
         "REL-I"
       ],
       "gate": "Release tag points to verified commit; draft assets match local checksums; publish only reviewed package and verify download",
-      "progress": "Local candidate reviewed and ready; next main fast-forward/hosted CI then tag, draft assets, download verification and public experimental release."
+      "progress": "Draft uploaded and exact download verified. Tagged CI passed. Test-only hardening5d9cb04 independently accepted; full247 Swift tests pass. Main hosted confirmation next; v0.3.0 tag and app artifact unchanged."
+    },
+    {
+      "id": "REL-CI-F1",
+      "title": "Bound quota-reset test waits and diagnose hosted stall",
+      "owner": "release_ci_fix_resume",
+      "state": "merged",
+      "depends_on": [],
+      "worktree": "/Users/pernavjain/.codex/worktrees/release-test-determinism/codex_account_switcher",
+      "scope": [
+        "Tests/SwitcherCoreTests/BackgroundPollingAndSettingsTests.swift"
+      ],
+      "gate": "Preserve collision/consume-once assertions; bounded diagnostic failure; focused scheduler checks pass; production changes require causal evidence",
+      "worker_commit": "b7f4735",
+      "integrated_commit": "5d9cb04",
+      "progress": "Only polling test file changed. Bounded cancellation-aware event/model waits, future checkpoint/gate assertion and awaited uncancelled drain cleanup. Focused10/10 and final committed collision8/8 pass; full247/23 pass34.317s."
+    },
+    {
+      "id": "REL-CI-Q1",
+      "title": "Independently review quota-reset synchronization and fix",
+      "owner": "release_ci_review_resume",
+      "state": "merged",
+      "depends_on": [
+        "REL-CI-F1"
+      ],
+      "gate": "Source-supported classification, independent final diff and focused log review; no unsupported production claim",
+      "progress": "Final source and focused logs independently accepted. Test-harness liveness defect confirmed; underlying historical trigger unproven. No production delta."
     }
   ]
 }

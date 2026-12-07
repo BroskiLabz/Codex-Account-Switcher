@@ -42,3 +42,17 @@ Executed local image creation/mount/copy/integrity/signature/resource-loading ch
 Fresh-Mac, macOS14 hardware, real downloaded/quarantined first-launch approval, production account handoff on this newly packaged build, and logout/login restoration: NOT PERFORMED. No real credentials, accounts, native Desktop process or launch environment changed by this release verification. No universal bug-free, trademark-permission or Apple-trust claim. OpenAI brand guidance retains ownership and restricts incorporation in own branding; user explicitly requested and approved the symbol, but public-use permission is not established here.
 
 Source and artifact gates accepted by independent reviewer. Next: fast-forward main without rewriting history, run hosted CI on the final source, tag that verified source, draft/upload exact DMG+checksum, independently verify remote download bytes, then publish as experimental prerelease. No further permission required: publication was explicitly requested.
+
+## Hosted-CI publication hold
+
+Source/tag `eb041fc` was pushed to main and v0.3.0. Draft DMG and checksum uploaded; re-download matches local verified SHA-256 exactly. Tagged CI47763761333 passed all checks (244Swift/23suites, bridge/release tests and packaging). Duplicate main CI47763587975 stalled after the start of autoResetCheckpointCollidingWithBusyRefreshCatchesUpAndConsumesOnce for over8minutes, then was cancelled to obtain logs. It is not counted as a successful run.
+
+Independent audit establishes unbounded fixture continuations as a liveness/diagnostic defect; the logs alone do not establish whether the underlying missed event is a controller or fixture race. Publication remains draft. REL-CI-F1 owns a test-only bounded diagnostic correction; REL-CI-Q1 independently reviews causal scope and results. No production change is authorized from conjecture. Earlier agents hit a usage limit before making edits; resumed agents continue from the clean test worktree.
+
+## Bounded CI test correction
+
+Worker `b7f4735` integrated as `5d9cb04`; only BackgroundPollingAndSettingsTests.swift changes. Fixture event/model waits now use bounded cancellation-aware checks and named state diagnostics. The collision explicitly proves its read is blocked before a future checkpoint. Timeout/cancellation regressions verify gate draining, zero active/blocked reads and fixture removal; cleanup is uncancelled and awaited. All original collision/consume-once assertions remain.
+
+Independent final diff and logs accepted. Focused10tests passed3.380s; final committed collision8/8 repetitions passed2.317–2.335s with30s external watchdog, none triggered. Full supported Swift suite passed247tests/23suites in34.317s. This fixes test-harness liveness and diagnostics; the original hosted event trigger remains unproven and is not labelled runner-only.
+
+`git diff v0.3.0 -- Sources Package.swift scripts assets README.md docs LICENSE UPSTREAM.md .github` is empty. The frozen release tag and verified uploaded app/DMG remain unchanged. The post-tag commit hardens tests only, so no artifact rebuild or tag rewrite is warranted. Main hosted confirmation is required before publication.
