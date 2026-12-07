@@ -1,7 +1,5 @@
 #!/usr/bin/env swift
-/// Generates macOS 11+ compliant app icon assets (`assets/app-icon-1024.png` and `assets/AppIcon.icns`)
-/// from `assets/account-switcher-logo.png` using Apple's 824x824 continuous squircle grid on a
-/// transparent 1024x1024 canvas.
+/// Generates the dark macOS app tile and a simplified vector menu-bar template.
 
 import AppKit
 import Foundation
@@ -13,6 +11,7 @@ let assetsURL = rootURL.appendingPathComponent("assets", isDirectory: true)
 let logoURL = assetsURL.appendingPathComponent("account-switcher-logo.png")
 let masterPNGURL = assetsURL.appendingPathComponent("app-icon-1024.png")
 let icnsURL = assetsURL.appendingPathComponent("AppIcon.icns")
+let menuBarURL = rootURL.appendingPathComponent("Sources/CodexAccountSwitcher/Resources/menu-bar-logo.pdf")
 
 guard let logoData = try? Data(contentsOf: logoURL),
       let logoProvider = CGDataProvider(data: logoData as CFData),
@@ -27,6 +26,56 @@ guard let logoData = try? Data(contentsOf: logoURL),
 }
 
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func renderMenuBarTemplate() throws {
+    let symbolURL = assetsURL.appendingPathComponent("openai-symbol.pdf")
+    guard let symbol = CGPDFDocument(symbolURL as CFURL)?.page(at: 1) else {
+        fputs("Failed to load \(symbolURL.path)\n", stderr)
+        exit(1)
+    }
+    let data = NSMutableData()
+    var bounds = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+    guard let consumer = CGDataConsumer(data: data),
+          let ctx = CGContext(consumer: consumer, mediaBox: &bounds, nil) else {
+        fputs("Failed to create menu-bar PDF\n", stderr)
+        exit(1)
+    }
+    ctx.beginPDFPage(nil)
+    ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
+    ctx.setLineWidth(44)
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    for x in [40.0, 574.0] {
+        let card = CGRect(x: x, y: 305, width: 410, height: 410)
+        ctx.addPath(CGPath(roundedRect: card, cornerWidth: 80, cornerHeight: 80, transform: nil))
+        ctx.strokePath()
+        ctx.saveGState()
+        ctx.concatenate(symbol.getDrawingTransform(.mediaBox, rect: card.insetBy(dx: 55, dy: 55), rotate: 0, preserveAspectRatio: true))
+        ctx.drawPDFPage(symbol)
+        ctx.restoreGState()
+    }
+    // Outline cards and flat arrows preserve detail when macOS tints the 17.5pt template.
+    ctx.move(to: CGPoint(x: 220, y: 790))
+    ctx.addCurve(to: CGPoint(x: 804, y: 790), control1: CGPoint(x: 400, y: 990), control2: CGPoint(x: 624, y: 990))
+    ctx.move(to: CGPoint(x: 780, y: 915))
+    ctx.addLine(to: CGPoint(x: 804, y: 790))
+    ctx.addLine(to: CGPoint(x: 674, y: 820))
+    ctx.move(to: CGPoint(x: 804, y: 234))
+    ctx.addCurve(to: CGPoint(x: 220, y: 234), control1: CGPoint(x: 624, y: 34), control2: CGPoint(x: 400, y: 34))
+    ctx.move(to: CGPoint(x: 244, y: 109))
+    ctx.addLine(to: CGPoint(x: 220, y: 234))
+    ctx.addLine(to: CGPoint(x: 350, y: 204))
+    ctx.strokePath()
+    ctx.endPDFPage()
+    ctx.closePDF()
+    guard let document = CGPDFDocument(CGDataProvider(data: data as CFData)!),
+          document.numberOfPages == 1,
+          document.page(at: 1)?.getBoxRect(.mediaBox) == bounds else {
+        fputs("Invalid menu-bar PDF\n", stderr)
+        exit(1)
+    }
+    try (data as Data).write(to: menuBarURL)
+}
 
 func renderIcon(pixels: Int) -> Data {
     let scale = CGFloat(pixels) / 1024.0
@@ -59,14 +108,14 @@ func renderIcon(pixels: Int) -> Data {
     ctx.setShadow(
         offset: CGSize(width: 0, height: -12 * scale),
         blur: 24 * scale,
-        color: CGColor(colorSpace: colorSpace, components: [17 / 255.0, 24 / 255.0, 39 / 255.0, 0.25])!
+        color: CGColor(gray: 0, alpha: 0.25)
     )
     ctx.addPath(squircle)
-    ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [248 / 255.0, 248 / 255.0, 247 / 255.0, 1.0])!)
+    ctx.setFillColor(CGColor(colorSpace: colorSpace, components: [0.035, 0.035, 0.035, 1.0])!)
     ctx.fillPath()
     ctx.restoreGState()
 
-    // Clip to squircle for opaque diagonal light gradient, centered mark, and subtle inner rim.
+    // Clip to the dark tile so the white mark stays legible in both Dock appearances.
     ctx.saveGState()
     ctx.addPath(squircle)
     ctx.clip()
@@ -74,8 +123,8 @@ func renderIcon(pixels: Int) -> Data {
     let gradient = CGGradient(
         colorsSpace: colorSpace,
         colors: [
-            CGColor(colorSpace: colorSpace, components: [251 / 255.0, 251 / 255.0, 248 / 255.0, 1.0])!,
-            CGColor(colorSpace: colorSpace, components: [232 / 255.0, 234 / 255.0, 238 / 255.0, 1.0])!,
+            CGColor(colorSpace: colorSpace, components: [0.055, 0.055, 0.055, 1.0])!,
+            CGColor(colorSpace: colorSpace, components: [0.016, 0.016, 0.016, 1.0])!,
         ] as CFArray,
         locations: [0.0, 1.0]
     )!
@@ -86,12 +135,12 @@ func renderIcon(pixels: Int) -> Data {
         options: []
     )
 
-    ctx.draw(logoCG, in: CGRect(x: 236, y: 236, width: 552, height: 552))
+    ctx.draw(logoCG, in: CGRect(x: 140, y: 140, width: 744, height: 744))
 
-    // Subtle inner rim keeps the light tile distinct against light backgrounds (Finder / light Dock).
+    // A subtle rim separates the black tile from a dark Dock.
     ctx.addPath(squircle)
-    ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: [208 / 255.0, 212 / 255.0, 219 / 255.0, 0.82])!)
-    ctx.setLineWidth(8)
+    ctx.setStrokeColor(CGColor(colorSpace: colorSpace, components: [0.22, 0.22, 0.22, 0.82])!)
+    ctx.setLineWidth(5)
     ctx.strokePath()
     ctx.restoreGState()
 
@@ -105,6 +154,7 @@ func renderIcon(pixels: Int) -> Data {
 
 let masterPNG = renderIcon(pixels: 1024)
 try masterPNG.write(to: masterPNGURL)
+try renderMenuBarTemplate()
 
 let tempDir = FileManager.default.temporaryDirectory
     .appendingPathComponent("codex-account-switcher-icon-\(UUID().uuidString)", isDirectory: true)
@@ -145,4 +195,4 @@ guard iconutil.terminationStatus == 0 else {
     exit(iconutil.terminationStatus)
 }
 
-print("Generated \(masterPNGURL.path) and \(icnsURL.path)")
+print("Generated \(masterPNGURL.path), \(icnsURL.path), and \(menuBarURL.path)")

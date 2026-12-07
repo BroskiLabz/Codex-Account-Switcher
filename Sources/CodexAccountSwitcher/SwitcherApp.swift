@@ -43,9 +43,9 @@ private struct MenuBarStatusLabel: View {
         guard model.settings.showsMenuBarPercentage,
               let remainingPercent = model.activeRemainingPercent
         else {
-            return "Codex Account Switcher"
+            return "Codex Automatic Account Switcher"
         }
-        return "Codex Account Switcher, \(remainingPercent)%"
+        return "Codex Automatic Account Switcher, \(remainingPercent)%"
     }
 }
 
@@ -60,10 +60,10 @@ private struct MenuBarLogo: View {
             .compactMap { Bundle(url: $0) }
             .first
         guard let url = resourceBundle?.url(
-            forResource: "account-switcher-logo",
-            withExtension: "png"
+            forResource: "menu-bar-logo",
+            withExtension: "pdf"
         ), let image = NSImage(contentsOf: url) else {
-            preconditionFailure("Missing account-switcher-logo.png")
+            preconditionFailure("Missing menu-bar-logo.pdf")
         }
         image.size = logicalSize
         image.isTemplate = true

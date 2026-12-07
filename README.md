@@ -1,17 +1,35 @@
 # Codex Automatic Account Switcher
 
-Experimental macOS account manager that switches below a remaining-quota threshold. Account storage, browser sign-in, and usage tracking are derived from [liuzhao1225/codex-account-switcher](https://github.com/liuzhao1225/codex-account-switcher); attribution and the preserved MIT notice are in [UPSTREAM.md](UPSTREAM.md) and [LICENSE](LICENSE).
+<img src="assets/app-icon-1024.png" alt="Codex Automatic Account Switcher" width="160">
 
-## Build and run
+An experimental macOS menu-bar app by **BroskiLabz**. Register your Codex accounts, monitor their remaining quota, and switch below a chosen threshold while connected local tasks wait between requests.
 
-Requires macOS 14+, Swift 6.2+, `/usr/bin/python3` 3.9 or later, and an installed Codex Desktop with its bundled engine. Live handoff is restricted to the tested engine `0.174.0-alpha.17`; a different version fails setup before Desktop is restarted.
+## Install
+
+Download the Apple Silicon DMG from [BroskiLabz releases](https://github.com/BroskiLabz/Codex-Account-Switcher/releases). It contains **Codex Automatic Account Switcher.app** and an **Applications** shortcut. Drag the app into Applications, eject the disk image, then open the installed app. It appears in the menu bar.
+
+Requires **macOS 14 or later on Apple Silicon**, an installed Codex Desktop with the tested bundled engine **`0.174.0-alpha.17`**, and **`/usr/bin/python3` 3.9 or later**. The Python interpreter at that exact path is required; another Python installation does not replace it. Verify it in Terminal:
+
+```sh
+/usr/bin/python3 --version
+```
+
+If it is missing, install Apple's Command Line Tools with `xcode-select --install` and run the check again. A full Xcode installation also supplies the developer tools. Swift is needed only when building from source. A different Codex engine version fails setup before Codex is restarted.
+
+This release is **ad-hoc signed and unnotarized**. Apple has not verified the publisher or checked this app through notarization. On first launch, macOS may block it. After trying to open it, use **System Settings → Privacy & Security → Open Anyway**, confirm the app name, then choose **Open**. See [Apple's instructions](https://support.apple.com/en-us/102445). Only approve an app downloaded from the release page you intended to use.
+
+To update, quit the switcher and replace its app in Applications. Account profiles and settings stay in Application Support. There is no automatic updater.
+
+## Build from source
+
+Requires the runtime prerequisites above and Swift 6.2 or later.
 
 ```sh
 ./scripts/package-local-app.sh
 open ".build/$(uname -m)-apple-macosx/release/Codex Automatic Account Switcher.app"
 ```
 
-The app appears in the menu bar. Local builds are ad-hoc signed, without an automatic update feed. They are not notarized public releases.
+Local builds use the same ad-hoc signature by default. See [macOS builds and releases](docs/platform-releases.md) for packaging details.
 
 ## First connection
 
@@ -47,3 +65,7 @@ See [testing](docs/testing.md), [system design](docs/system-design.md), and [mac
 Automated checks use temporary profiles, synthetic credentials, and a loopback backend. They must not restart the user's active Desktop or change real accounts. Native-engine tests establish client behavior for the exercised paths; they do not establish live backend acceptance.
 
 Real-account Desktop handoff, service refresh-token rotation, account-bound history/reasoning, advanced tools, remote environments, and long concurrent workloads require separate target validation. The bridge is an experimental integration, not an atomic engine-internal pause API or a guarantee that every Desktop task can migrate.
+
+## License and credits
+
+Published by BroskiLabz under the [MIT License](LICENSE). Required third-party attribution and the original copyright notice are preserved in [UPSTREAM.md](UPSTREAM.md) and [LICENSE](LICENSE).

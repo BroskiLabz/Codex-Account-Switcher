@@ -125,6 +125,11 @@ struct MenuBarPopover: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
+
+            Text("BroskiLabz · v\(SwitcherVersion.current)")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 6)
         }
     }
 

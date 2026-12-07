@@ -89,7 +89,7 @@ targets += [
     .executableTarget(
         name: "CodexAccountSwitcher",
         dependencies: ["SwitcherCore"],
-        resources: [.process("Resources/account-switcher-logo.png"), .copy("Resources/codex_bridge.py")],
+        resources: [.process("Resources/menu-bar-logo.pdf"), .copy("Resources/codex_bridge.py")],
         linkerSettings: [
             .linkedFramework("AppKit"),
             .linkedFramework("ServiceManagement"),
