@@ -15,3 +15,5 @@
 - LIVE-B17: The stdio wrapper changes the native child's immediate parent, invalidating CODEX_MCP_PARENT_PID. Matching native source and a three-way native transport probe confirmed that truthful parent re-advertisement restores the bound MCP path without changing socket ownership or weakening authorization.
 
 - Exercise real OS command runners: mocked launchctl tests missed a post-exit Foundation waitUntilExit hang. Keep Process lifecycle off Swift task thread hops; drain output while running and bound timeout/cancellation cleanup. Cancellation-aware operations need awaited uncancelled ownership-checked rollback.
+
+- A changed SwiftPM resource list can leave an obsolete file in incremental bundle output. Release packaging must regenerate the exact known resource bundle and inspect the mounted image, not infer contents from Package.swift. Ad-hoc signature verification and Gatekeeper trust are separate: strict signature can pass while spctl correctly rejects.

@@ -259,6 +259,69 @@
       "gate": "Reopen updated companion, retry owned setup repair, verify real bridge Ready after any approved restart",
       "blocker": "Desktop control cannot select menu-bar companion (two timeouts; inventory omits it). Existing process requires user quit/reopen. No alternate UI automation used.",
       "next_action": "Quit and reopen only the companion, then retry Setup; retain receipt and accounts."
+    },
+    {
+      "id": "REL-1",
+      "title": "Free macOS DMG packaging and version0.3.0",
+      "owner": "dmg_release_engineering",
+      "state": "merged",
+      "depends_on": [],
+      "worktree": "/Users/pernavjain/.codex/worktrees/dmg-release/codex_account_switcher",
+      "gate": "Minimal safe ad-hoc app/DMG/checksum packaging; version coherence and meaningful regression checks pass",
+      "worker_commits": [
+        "ccf8e4e",
+        "b0e2061"
+      ],
+      "integrated_commits": [
+        "0f2596b",
+        "e5a9b8b"
+      ],
+      "progress": "ccf8e4e+b0e2061+c834b228 integrated0f2596b+e5a9b8b+da6baa5; final13 Node tests and actual DMG build/integrity/signature pass."
+    },
+    {
+      "id": "REL-2",
+      "title": "BroskiLabz identity and sketch-based logo",
+      "owner": "release_branding",
+      "state": "merged",
+      "depends_on": [],
+      "worktree": "/Users/pernavjain/.codex/worktrees/release-branding/codex_account_switcher",
+      "gate": "New master/menu/icon resources, own public branding, preserved legal MIT notices and accurate install docs",
+      "progress": "User-approved monochrome artwork and attributed exact-symbol vector menu PDF integrated; own publisher/docs/legal retained; independent review accepted.",
+      "worker_commit": "205105b3",
+      "integrated_commit": "bcc45a5"
+    },
+    {
+      "id": "REL-Q",
+      "title": "Independent release security/readiness review",
+      "owner": "macos_release_review",
+      "state": "merged",
+      "depends_on": [],
+      "gate": "Concrete release blockers resolved; packaging and branding independently accepted; target limits explicit",
+      "progress": "Final source accepted and mounted artifact25 independent checks PASS. Reviewed privacy, signature, arch/minOS, resource hashes, dylibs and checksum. Target limitations recorded."
+    },
+    {
+      "id": "REL-I",
+      "title": "Integrate and verify release candidate",
+      "owner": "principal",
+      "state": "merged",
+      "depends_on": [
+        "REL-1",
+        "REL-2",
+        "REL-Q"
+      ],
+      "gate": "Swift/Python/JS/native mock checks and real DMG contents/signature/mount/copy/startup validation; no production account mutations",
+      "progress": "Swift244/23, Python45, Node13, native synthetic same-turn handoff PASS; actual DMG build/mount/copy/resource load and strict ad-hoc signature verified. Gatekeeper rejection expected/disclosed."
+    },
+    {
+      "id": "REL-P",
+      "title": "Publish macOS0.3.0 DMG/checksum",
+      "owner": "principal",
+      "state": "running",
+      "depends_on": [
+        "REL-I"
+      ],
+      "gate": "Release tag points to verified commit; draft assets match local checksums; publish only reviewed package and verify download",
+      "progress": "Local candidate reviewed and ready; next main fast-forward/hosted CI then tag, draft assets, download verification and public experimental release."
     }
   ]
 }

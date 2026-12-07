@@ -1,0 +1,44 @@
+# macOS release 0.3.0
+
+Publisher: BroskiLabz. App: Codex Automatic Account Switcher. User authorizes free ad-hoc Apple Silicon DMG with Applications shortcut and own-repository public GitHub release, with new sketch-based logo. No paid signing/notarization. Required upstream MIT notice remains legal attribution.
+
+## DAG and gates
+
+REL-1 owns packaging/version, REL-2 owns artwork/product identity/docs, REL-Q independently audits release risks and both contributions. REL-I integrates, tests, packages and verifies the actual DMG. REL-P tags verified source and publishes exact verified assets, checking remote hashes after upload. Parent owns shared state and publication.
+
+Baseline3647860 was clean and already pushed. Swift244 tests/23 suites, Python45 tests and prior native mock/live handoff evidence are historical baselines; final candidate checks will be recorded independently. No claim of universal bug freedom or clean-Mac acceptance from local mock results. Avoid real credential/account/environment changes and restarting active native Desktop.
+
+GitHub repository access verified for BroskiLabz/Codex-Account-Switcher; no existing releases. Active GitHub account has ADMIN permission. No implementation or external release mutation yet.
+
+## Branding decisions
+
+The user confirmed publisher BroskiLabz, existing app name and version0.3.0. The first generated green terminal-card design was rejected. The user requires no green and the actual Codex symbol; the revised monochrome two-card/opposing-arrow design using the installed Codex app's knot symbol was approved. Artwork generation used built-in image_gen with the installed app icon and user sketch as references. The approved source is copied into the repository by the branding worker; the generated green candidate is not part of the product. OpenAI retains ownership of its knot/trademark; independent-publisher attribution must not claim it as BroskiLabz artwork. Primary brand guidance does not establish permission to use the mark as a product icon; no legal clearance is claimed.
+
+## Runtime and script gates
+
+Packaging worker ccf8e4e+b0e2061 integrated as0f2596b+e5a9b8b. Independent source review accepted. Versioned DMG output stages only app plus Applications symlink; app includes LICENSE and UPSTREAM. No credentials, store state or private reports are staged.
+
+Bundled engine0.174.0-alpha.17 isolated synthetic loopback test passed: persisted built-in openai chat resume; notification-free initialization; file-only workspace change rejected; same-turn A→B handoff; tool executes exactly once with its result preserved; no native restart; clean closed-input shutdown; ordinary unconnected chat reuse. This is an actual native-engine test using synthetic accounts and mock backend, not a real-backend account operation.
+
+Release classification: public experimental/prerelease0.3.0, reflecting pinned alpha-engine compatibility and unavailable fresh-Mac/Gatekeeper/login acceptance. User has authorized publication; no further publication approval inferred from a skill.
+
+## Final integrated local checks
+
+- REL-1B stale-resource regression integrated as `da6baa5`; minimal packager clears only its validated known SwiftPM bundle before rebuilding. Synthetic regression failed before and passes after; outside/cache sentinels preserved. Independent source review accepted.
+- REL-2 artwork/docs/UI integrated as `bcc45a5`; exact approved master copied; obsolete resource PNG and unused white logo removed. Menu PDF uses exact attributed official knot vectors, outline cards and opposing arrows. App icon is neutral black/white; publisher/version footer uses the shared version constant. Original MIT notice preserved with BroskiLabz modification credit; OpenAI marks excluded from ownership grant.
+- Supported Swift suite: 244 tests /23 suites passed in42.712s. Two existing optional skips (fish and opt-in installed CLI). Build/type checking passed, only duplicate toolchain rpath warnings.
+- Python bridge45 tests passed in8.844s. Final Node release/packaging13 tests passed in27.688s. Shell syntax, release-tag validation, diff check passed. No new runtime logic or native version relaxation.
+- `scripts/package-dmg.sh` actually built the final app/UDZO image; release build17.82s. `hdiutil verify` VALID, portable SHA-256 check OK. App is strictly ad-hoc signed; container unsigned, intentionally unnotarized.
+- Mounted read-only image independently passes25 checks: app+Applications shortcut, exact nine-file app allowlist, no credentials/config/cache/private reports, old PNG absent, arm64 version0.3.0/minOS14 in plist/Mach-O,29 system-only linked libraries, source-matching bridge/PDF/icon/LICENSE/UPSTREAM and empty scoped key/JWT scan.
+- Copy from mounted image preserves valid strict signature. An AppKit command-line asset check loads the copied bundle's vector menu PDF using the production resource lookup, applies template sizing, verifies bundle version/identity/bridge, and rejects stale PNG. It passes without launching a GUI or touching account state.
+- Gatekeeper `spctl --assess --type execute` rejects the copy, as expected for the selected free ad-hoc/unnotarized route. This is disclosed in README and release installation steps; no security protection was disabled.
+
+DMG SHA-256: `55d59080a3193b6f141640f71e5393ecad2b9fa33df698b7bc0f2c2e760ecdb5`. Filename: `Codex-Automatic-Account-Switcher-macos-arm64.dmg`; output `dist/0.3.0/`, ignored by Git.
+
+## Target acceptance and remaining limits
+
+Executed local image creation/mount/copy/integrity/signature/resource-loading checks: VERIFIED. Actual native engine with synthetic loopback backend: VERIFIED. Existing real Desktop handoff observation remains historical corroboration, not a fresh install test.
+
+Fresh-Mac, macOS14 hardware, real downloaded/quarantined first-launch approval, production account handoff on this newly packaged build, and logout/login restoration: NOT PERFORMED. No real credentials, accounts, native Desktop process or launch environment changed by this release verification. No universal bug-free, trademark-permission or Apple-trust claim. OpenAI brand guidance retains ownership and restricts incorporation in own branding; user explicitly requested and approved the symbol, but public-use permission is not established here.
+
+Source and artifact gates accepted by independent reviewer. Next: fast-forward main without rewriting history, run hosted CI on the final source, tag that verified source, draft/upload exact DMG+checksum, independently verify remote download bytes, then publish as experimental prerelease. No further permission required: publication was explicitly requested.

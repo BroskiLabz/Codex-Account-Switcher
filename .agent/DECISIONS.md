@@ -29,3 +29,5 @@
 - D017: When a compatible bridge is already verified on the current Desktop PID, installing persistence for future launches must not force another restart. Recheck the same PID and readiness after install. A changed PID or lost readiness must return to explicit graceful restart approval, and failed/cancelled install must not quit Desktop.
 
 - CONNECT (2026-12-07): reuse a small standard-library background process runner for setup/preflight; preserve existing receipt/CAS and Ready checks. Repair partial owned setup in place. Keep local verification separate from installed-app acceptance; do not bypass unavailable desktop controls or restart the active Codex during this diagnosis.
+
+- REL (2026-12-07): ship arm64/macOS14+ only, free ad-hoc app in unsigned UDZO DMG+Applications symlink, portable SHA-256; no Developer ID/notarization/Windows/update feed. User confirmed BroskiLabz/name/v0.3.0 and approved monochrome actual-symbol artwork. Retain legally required upstream MIT attribution and OpenAI ownership. Public release marked experimental/prerelease because fresh-Mac/Gatekeeper/login acceptance is not established.

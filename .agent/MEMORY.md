@@ -36,3 +36,5 @@
 - Real Codex persistent install/reopen and logout/reboot remain unexecuted. Login restored-app ordering, moving Codex path and manually deleting the launcher remain explicit limits. No push was requested for this task.
 
 - 2026-12-07 CONNECT: persistent setup Connecting was a Foundation waitUntilExit deadlock after async thread hopping, reproduced with harmless commands. Fix31a2909 shares bounded synchronous background runner across launchctl/preflight; full244 tests and signed build pass. Current companion still needs quit/reopen because desktop control cannot select its menu-bar app. See reports/connecting-setup-hang.md.
+
+- 2026-12-07: v0.3.0 Apple Silicon release candidate: BroskiLabz publisher, user-approved monochrome actual-Codex-symbol cards/arrows. Safe free DMG+checksum builder, stale SwiftPM resource cleanup, explicit CLT/Gatekeeper requirements. Final local244Swift/45Python/13Node/native+25artifact checks pass. Public-use OpenAI mark permission not established; no notarization/fresh-Mac acceptance. See reports/macos-release-0.3.0.md.
